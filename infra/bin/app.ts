@@ -13,10 +13,12 @@ if (typeof prefixo !== 'string' || !/^[a-z][a-z0-9-]{2,24}$/.test(prefixo)) {
 const payTo: unknown = app.node.tryGetContext('payTo');
 if (typeof payTo !== 'string')
   throw new Error('Informe --context payTo=0x... (carteira do seller).');
+const kmsKeyId: unknown = app.node.tryGetContext('kmsKeyId');
 
 new ViagensStack(app, `${prefixo}-viagens`, {
   prefixo,
   payTo,
+  carteiraKmsKeyId: typeof kmsKeyId === 'string' && kmsKeyId.length > 0 ? kmsKeyId : undefined,
   somenteBackend: app.node.tryGetContext('backendOnly') === 'true',
   codigo: {
     seller: resolve(raiz, 'seller/build/lambda'),

@@ -136,6 +136,20 @@ describe('ViagensStack', () => {
     });
   });
 
+  it('reaproveita uma chave KMS existente sem criar outra', () => {
+    const r = Template.fromStack(
+      new ViagensStack(new App(), 'Reuso', {
+        prefixo: 'teste-paulo',
+        payTo: PAY_TO,
+        carteiraKmsKeyId: '1234abcd-12ab-34cd-56ef-1234567890ab',
+        codigo: codigoFalso(),
+        env: { account: '111111111111', region: 'us-east-1' },
+      }),
+    );
+    r.resourceCountIs('AWS::KMS::Key', 0);
+    expect(JSON.stringify(r.toJSON())).toContain('key/1234abcd-12ab-34cd-56ef-1234567890ab');
+  });
+
   it('recusa carteira inválida', () => {
     expect(
       () =>

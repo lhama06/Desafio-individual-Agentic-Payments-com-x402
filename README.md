@@ -60,14 +60,14 @@ destinatário (lista permitida) e valor contra o saldo (teto − gastos − rese
 ```bash
 # 1. Criar a chave (uma vez)
 aws kms create-key --key-spec ECC_SECG_P256K1 --key-usage SIGN_VERIFY --description "x402 buyer"
-aws kms create-alias --alias-name alias/x402-buyer --target-key-id <KeyId>
+aws kms create-alias --alias-name alias/paulo-antonio-x402-comprador --target-key-id <KeyId>
 
 # 2. Ver o endereço e abastecer com USDC de teste (https://faucet.circle.com/, Base Sepolia)
 cd agent && npm ci
-KMS_KEY_ID=alias/x402-buyer npm run kms:endereco
+KMS_KEY_ID=alias/paulo-antonio-x402-comprador npm run kms:endereco
 
 # 3. Com o seller rodando, fazer a primeira compra (0,01 USDC)
-KMS_KEY_ID=alias/x402-buyer SELLER_URL=http://localhost:4021 TETO_USDC=0.05 npm run primeira-compra
+KMS_KEY_ID=alias/paulo-antonio-x402-comprador SELLER_URL=http://localhost:4021 TETO_USDC=0.05 npm run primeira-compra
 ```
 
 O script imprime o dado comprado e o recibo com o link da transação no explorador da Base Sepolia.
@@ -81,7 +81,7 @@ pedido estruturado, ou vem de `TETO_USDC` (teto manual); o modelo nunca o altera
 
 ```bash
 cd agent
-KMS_KEY_ID=alias/x402-buyer BEDROCK_MODEL_ID=<modelo> SELLER_URL=http://localhost:4021 SELLER_PAY_TO=0x... \
+KMS_KEY_ID=alias/paulo-antonio-x402-comprador BEDROCK_MODEL_ID=<modelo> SELLER_URL=http://localhost:4021 SELLER_PAY_TO=0x... \
 TETO_USDC=0.03 npm run tarefa -- "Somos 4, estamos no Aquário de Santos. Dá para fazer o passeio de barco hoje?"
 ```
 
@@ -105,7 +105,7 @@ stack `<prefixo>-viagens` em `us-east-1`:
 - **Seller x402** em Lambda atrás de uma API pública só de leitura (o pagamento é a autorização).
 - **Frontend** privado em S3 + CloudFront (modo `full`, quando a pasta `frontend/` existir).
 
-Depois do deploy, descubra o endereço da carteira com `KMS_KEY_ID=<CarteiraKmsKeyId> npm run kms:endereco` na
+Se a chave da carteira já foi criada pela CLI (primeira compra), passe `--kms-key-id <KeyId>` para a stack reaproveitá-la. Senão, depois do deploy, descubra o endereço da carteira com `KMS_KEY_ID=<CarteiraKmsKeyId> npm run kms:endereco` na
 pasta `agent` e envie USDC de teste pelo faucet da Circle. A CI nunca faz deploy.
 
 ## Alinhamento com o projeto de referência

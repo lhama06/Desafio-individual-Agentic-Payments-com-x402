@@ -38,6 +38,8 @@ export interface ViagensStackProps extends StackProps {
   payTo: string;
   /** Só backend: sem S3/CloudFront; CORS liberado apenas para a interface local. */
   somenteBackend?: boolean;
+  /** Id de uma chave KMS secp256k1 já criada (ex.: a da primeira compra). Sem ele, a stack cria uma. */
+  carteiraKmsKeyId?: string;
   codigo: CodigoDasFuncoes;
 }
 
@@ -80,13 +82,22 @@ export class ViagensStack extends Stack {
 
     // Carteira do buyer: a chave privada nunca sai da KMS. Mantida ao destruir a stack,
     // porque o endereço guarda o USDC de teste.
-    const carteira = new kms.Key(this, 'CarteiraComprador', {
-      alias: `alias/${prefixo}-x402-comprador`,
-      description: 'Carteira do agente (buyer x402) na Base Sepolia',
-      keySpec: kms.KeySpec.ECC_SECG_P256K1,
-      keyUsage: kms.KeyUsage.SIGN_VERIFY,
-      removalPolicy: RemovalPolicy.RETAIN,
-    });
+    if (props.carteiraKmsKeyId && !/^[0-9a-f-]{36}$/.test(props.carteiraKmsKeyId)) {
+      throw new Error('carteiraKmsKeyId deve ser o id (UUID) da chave KMS.');
+    }
+    const carteira = props.carteiraKmsKeyId
+      ? kms.Key.fromKeyArn(
+          this,
+          'CarteiraComprador',
+          this.formatArn({ service: 'kms', resource: 'key', resourceName: props.carteiraKmsKeyId }),
+        )
+      : new kms.Key(this, 'CarteiraComprador', {
+          alias: `alias/${prefixo}-x402-comprador`,
+          description: 'Carteira do agente (buyer x402) na Base Sepolia',
+          keySpec: kms.KeySpec.ECC_SECG_P256K1,
+          keyUsage: kms.KeyUsage.SIGN_VERIFY,
+          removalPolicy: RemovalPolicy.RETAIN,
+        });
 
     // Seller x402: API pública (o pagamento é a autorização), com limite de requisições.
     const sellerLogs = this.logGroup(`${prefixo}-viagens-seller`);

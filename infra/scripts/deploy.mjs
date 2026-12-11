@@ -10,13 +10,15 @@ const infra = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const raiz = resolve(infra, '..');
 const REGIAO = 'us-east-1';
 const USO =
-  'Uso: npm run deploy -- --account CONTA --pay-to 0xCARTEIRA [--profile desafio-2] [--prefix paulo-antonio] [--mode full|backend]';
+  'Uso: npm run deploy -- --account CONTA --pay-to 0xCARTEIRA [--profile desafio-2] [--prefix paulo-antonio] [--mode full|backend] [--kms-key-id UUID]';
 
 const args = process.argv.slice(2).filter((v) => v !== '--');
 const opcoes = {};
 for (let i = 0; i < args.length; i += 2) {
   if (
-    !['--account', '--profile', '--prefix', '--mode', '--pay-to'].includes(args[i]) ||
+    !['--account', '--profile', '--prefix', '--mode', '--pay-to', '--kms-key-id'].includes(
+      args[i],
+    ) ||
     !args[i + 1]
   ) {
     throw new Error(USO);
@@ -38,6 +40,9 @@ if (perfil.startsWith('-')) throw new Error('Perfil inválido.');
 const npm = process.env.npm_execpath;
 if (!npm) throw new Error('Execute este script por npm run deploy.');
 const somenteBackend = modo === 'backend';
+const kmsKeyId = opcoes['kms-key-id'] ?? '';
+if (kmsKeyId && !/^[0-9a-f-]{36}$/.test(kmsKeyId))
+  throw new Error('--kms-key-id deve ser o id (UUID) da chave.');
 
 function rodar(comando, argumentos, cwd = infra, capturar = false) {
   const r = spawnSync(comando, argumentos, {
