@@ -7,6 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "build": "node scripts/build.mjs",
     "tarefa": "tsx scripts/tarefa.ts",
     "kms:endereco": "tsx scripts/kms-endereco.ts",
     "primeira-compra": "tsx scripts/primeira-compra.ts",
@@ -31,6 +32,7 @@
     "@noble/curves": "2.5.0",
     "@types/node": "24.19.4",
     "@vitest/coverage-v8": "5.1.2",
+    "esbuild": "0.28.2",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.1.9",
     "globals": "17.15.0",

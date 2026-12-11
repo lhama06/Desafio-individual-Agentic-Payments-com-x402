@@ -36,3 +36,6 @@ npm run check   # o mesmo que a CI roda: format, lint, tipos, testes com cobertu
 - Toda mudança de comportamento vem com teste. Testes não acessam a rede: use o facilitador falso de `seller/test/helpers.ts`.
 - Dependências com versão exata (`.npmrc`: `save-exact`, `ignore-scripts`).
 - Escreva código e comentários de domínio em português; nomes de bibliotecas e APIs ficam como são.
+- Padrões de AWS vêm do projeto de referência (`lhama06/scholarship-fde-agentic-payments-challenges`, branch
+  `fellow/paulo-antonio-desafio-1`): AgentCore com `/ping` + `/invocations` em NDJSON, ZIP Node.js 22 via esbuild,
+  Lambdas Node.js 22 ARM64, CDK com prefixo, us-east-1, SSO e IAM sem `*`.

@@ -84,3 +84,16 @@ cd agent
 KMS_KEY_ID=alias/x402-buyer BEDROCK_MODEL_ID=<modelo> SELLER_URL=http://localhost:4021 SELLER_PAY_TO=0x... \
 TETO_USDC=0.03 npm run tarefa -- "Somos 4, estamos no Aquário de Santos. Dá para fazer o passeio de barco hoje?"
 ```
+
+## Alinhamento com o projeto de referência
+
+A arquitetura segue o projeto de referência (`scholarship-fde-agentic-payments-challenges`, Desafio 1):
+
+- **Agente no AgentCore Runtime** com o mesmo contrato: `GET /ping` e `POST /invocations` respondendo NDJSON
+  (`agent/src/runtime.ts`), empacotado em **ZIP Node.js 22** pelo esbuild (`npm run build`), sem Docker/ECR.
+- **Ciclo do agente com o AWS SDK** (Bedrock Converse), sem Strands. Modelo padrão
+  `us.anthropic.claude-haiku-4-5-20251001-v1:0`, o mesmo validado na conta do programa.
+- **`userId` vem do `sub` do token Cognito**, validado pela API, e o teto manual vem do backend; nenhum dos dois vem do modelo.
+- **Seller em Lambda** (`seller/src/lambda.ts`), Node.js 22 ARM64 em ZIP, atrás do API Gateway sem autorizador
+  (clientes x402 não fazem login).
+- Região **us-east-1**, login por **SSO** (sem access keys), prefixo por pessoa nos recursos, IAM de menor privilégio.
