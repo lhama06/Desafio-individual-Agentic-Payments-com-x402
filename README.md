@@ -15,7 +15,7 @@ determinístico, e usa o resultado para planejar a viagem do usuário.
 ```
 seller/    API Express com as rotas pagas da trilha Viagens (x402 v2)
 agent/     carteira KMS, orçamento e cliente x402 do buyer (o agente Bedrock vem a seguir)
-infra/     CDK, deploy manual (próximo passo)
+infra/     CDK (Cognito, API, AgentCore, seller, KMS, S3 + CloudFront), deploy manual
 docs/      especificação e pipeline
 .github/   portões do PR (quality, semgrep, secrets, zizmor, dependency-review, CodeQL)
 ```
@@ -84,6 +84,29 @@ cd agent
 KMS_KEY_ID=alias/x402-buyer BEDROCK_MODEL_ID=<modelo> SELLER_URL=http://localhost:4021 SELLER_PAY_TO=0x... \
 TETO_USDC=0.03 npm run tarefa -- "Somos 4, estamos no Aquário de Santos. Dá para fazer o passeio de barco hoje?"
 ```
+
+## Deploy na AWS (manual)
+
+Um comando, na pasta `infra`, com o perfil SSO já autenticado (`aws sso login --profile desafio-2`):
+
+```powershell
+npm ci
+npm run deploy -- --account CONTA_DE_12_DIGITOS --pay-to 0xCARTEIRA_DO_SELLER --profile desafio-2 --mode backend
+```
+
+O script confere que a sessão é SSO na conta informada antes de criar qualquer coisa, compila seller e agente,
+cria o bucket privado de artefatos (`deployment-assets.json`, sem bootstrap nem roles administrativas) e publica a
+stack `<prefixo>-viagens` em `us-east-1`:
+
+- **Cognito** só por convite e **API REST** com autorizador (`POST /chat`, response streaming).
+- **Lambda de chat** (Node.js 22 ARM64): valida o token e o teto manual (≤ 0,50 USDC) e repassa ao runtime.
+- **AgentCore Runtime** em ZIP NODE_22 com Haiku 4.5. Só pode assinar com a própria chave KMS.
+- **Carteira do agente**: chave KMS `ECC_SECG_P256K1`, mantida se a stack for destruída.
+- **Seller x402** em Lambda atrás de uma API pública só de leitura (o pagamento é a autorização).
+- **Frontend** privado em S3 + CloudFront (modo `full`, quando a pasta `frontend/` existir).
+
+Depois do deploy, descubra o endereço da carteira com `KMS_KEY_ID=<CarteiraKmsKeyId> npm run kms:endereco` na
+pasta `agent` e envie USDC de teste pelo faucet da Circle. A CI nunca faz deploy.
 
 ## Alinhamento com o projeto de referência
 

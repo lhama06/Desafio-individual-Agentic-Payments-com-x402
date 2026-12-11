@@ -12,7 +12,7 @@ ela é a fonte da verdade para endpoints, preços, regras de compra e orçamento
 | --------- | ----------------------------------------------------------------------- |
 | `seller/` | API Express que vende os dados (rotas protegidas pelo middleware x402). |
 | `agent/`  | Buyer: carteira KMS, orçamento (teto) e cliente x402. Agente a seguir.  |
-| `infra/`  | CDK (próximo passo). Deploy é **manual**, nunca pela CI.                |
+| `infra/`  | CDK (stack única) e `npm run deploy`. Deploy é **manual**, nunca pela CI. |
 
 ## Regras que não se negociam
 

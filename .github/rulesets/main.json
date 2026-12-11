@@ -66,6 +66,9 @@
           },
           {
             "context": "pr-title"
+          },
+          {
+            "context": "quality-infra"
           }
         ]
       }

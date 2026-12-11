@@ -1,0 +1,149 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { App } from 'aws-cdk-lib';
+import { Match, Template } from 'aws-cdk-lib/assertions';
+import { describe, expect, it } from 'vitest';
+import { sintetizador } from '../lib/sintetizador.js';
+import { MODELO, ORIGEM_LOCAL, ViagensStack } from '../lib/viagens-stack.js';
+
+const PAY_TO = '0x6408E204426F0A6512c2eDABe894D1428477c764';
+
+function codigoFalso() {
+  const dir = mkdtempSync(join(tmpdir(), 'infra-'));
+  writeFileSync(join(dir, 'index.js'), 'exports.handler = async () => ({});');
+  return { seller: dir, runtime: dir, chat: dir };
+}
+
+function template(somenteBackend = false) {
+  return Template.fromStack(
+    new ViagensStack(new App(), 'TesteViagens', {
+      prefixo: 'teste-paulo',
+      payTo: PAY_TO,
+      somenteBackend,
+      codigo: codigoFalso(),
+      synthesizer: sintetizador('teste-paulo'),
+      env: { account: '111111111111', region: 'us-east-1' },
+    }),
+  );
+}
+
+interface Recurso {
+  Properties: Record<string, unknown>;
+}
+interface Declaracao {
+  Effect: string;
+  Action: string | string[];
+  Resource: unknown;
+}
+
+function declaracoes(t: Template): Declaracao[] {
+  return Object.values(t.findResources('AWS::IAM::Policy') as Record<string, Recurso>).flatMap(
+    (p) => (p.Properties.PolicyDocument as { Statement: Declaracao[] }).Statement,
+  );
+}
+
+describe('ViagensStack', () => {
+  const t = template();
+
+  it('cria a carteira do buyer como chave KMS secp256k1 de assinatura, mantida ao destruir', () => {
+    t.hasResource('AWS::KMS::Key', {
+      Properties: Match.objectLike({ KeySpec: 'ECC_SECG_P256K1', KeyUsage: 'SIGN_VERIFY' }),
+      DeletionPolicy: 'Retain',
+    });
+  });
+
+  it('o agente só assina com a própria chave e só invoca o Haiku 4.5', () => {
+    const acoes = declaracoes(t);
+    const kmsDecl = acoes.filter((d) => [d.Action].flat().some((a) => a.startsWith('kms:')));
+    expect(kmsDecl).toHaveLength(1);
+    expect([kmsDecl[0]?.Action].flat().sort()).toEqual(['kms:GetPublicKey', 'kms:Sign']);
+    expect(JSON.stringify(kmsDecl[0]?.Resource)).toContain('CarteiraComprador');
+    const bedrock = acoes.filter((d) => [d.Action].flat().some((a) => a.startsWith('bedrock:')));
+    expect(JSON.stringify(bedrock)).toContain(MODELO);
+  });
+
+  it('nenhuma política IAM usa curinga em ação ou recurso', () => {
+    for (const d of declaracoes(t)) {
+      expect([d.Action].flat().every((a) => !a.includes('*'))).toBe(true);
+      expect(d.Resource).not.toBe('*');
+    }
+  });
+
+  it('runtime do AgentCore em ZIP NODE_22 com seller, rede e carteira configurados', () => {
+    t.hasResourceProperties('AWS::BedrockAgentCore::Runtime', {
+      AgentRuntimeArtifact: {
+        CodeConfiguration: Match.objectLike({ Runtime: 'NODE_22', EntryPoint: ['index.js'] }),
+      },
+      EnvironmentVariables: Match.objectLike({
+        MODEL_ID: `us.${MODELO}`,
+        SELLER_PAY_TO: PAY_TO,
+        KMS_KEY_ID: Match.anyValue(),
+        SELLER_URL: Match.anyValue(),
+      }),
+    });
+  });
+
+  it('Lambdas em Node.js 22 ARM64 e seller apontando para a Base Sepolia', () => {
+    const funcoes = Object.values(
+      t.findResources('AWS::Lambda::Function') as Record<string, Recurso>,
+    );
+    expect(funcoes.length).toBeGreaterThanOrEqual(2);
+    for (const f of funcoes) {
+      expect(f.Properties.Runtime).toBe('nodejs22.x');
+      expect(f.Properties.Architectures).toEqual(['arm64']);
+    }
+    t.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: {
+        Variables: Match.objectLike({ PAY_TO_ADDRESS: PAY_TO, X402_NETWORK: 'eip155:84532' }),
+      },
+    });
+  });
+
+  it('chat exige Cognito; seller é público mas só aceita GET', () => {
+    const metodos = Object.values(
+      t.findResources('AWS::ApiGateway::Method') as Record<string, Recurso>,
+    );
+    const post = metodos.filter((m) => m.Properties.HttpMethod === 'POST');
+    expect(post).toHaveLength(1);
+    expect(post[0]?.Properties.AuthorizationType).toBe('COGNITO_USER_POOLS');
+    for (const m of metodos.filter((x) => x.Properties.AuthorizationType === 'NONE')) {
+      expect(['GET', 'OPTIONS']).toContain(m.Properties.HttpMethod);
+    }
+    t.hasResourceProperties('AWS::Cognito::UserPool', {
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+    });
+  });
+
+  it('frontend privado com OAC e HTTPS', () => {
+    t.hasResourceProperties('AWS::S3::Bucket', {
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
+      },
+    });
+    t.resourceCountIs('AWS::CloudFront::OriginAccessControl', 1);
+  });
+
+  it('modo só backend não cria S3/CloudFront e libera CORS só para a interface local', () => {
+    const b = template(true);
+    b.resourceCountIs('AWS::CloudFront::Distribution', 0);
+    b.resourceCountIs('AWS::S3::Bucket', 0);
+    b.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: { Variables: Match.objectLike({ FRONTEND_ORIGIN: ORIGEM_LOCAL }) },
+    });
+  });
+
+  it('recusa carteira inválida', () => {
+    expect(
+      () =>
+        new ViagensStack(new App(), 'X', {
+          prefixo: 'teste-paulo',
+          payTo: '0x123',
+          codigo: codigoFalso(),
+        }),
+    ).toThrow('payTo');
+  });
+});
