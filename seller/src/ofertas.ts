@@ -4,6 +4,7 @@
  */
 export interface Oferta {
   rota: `GET /${string}`;
+  modulo: 'nucleo' | 'hospedagem';
   papel: 'concorrente-barato' | 'concorrente-premium' | 'complementar';
   /** Preço por chamada, em USDC de teste. */
   precoUsdc: string;
@@ -16,6 +17,7 @@ export interface Oferta {
 export const OFERTAS: readonly Oferta[] = [
   {
     rota: 'GET /agenda/cotacoes',
+    modulo: 'nucleo',
     papel: 'concorrente-barato',
     precoUsdc: '0.01',
     descricao:
@@ -31,6 +33,7 @@ export const OFERTAS: readonly Oferta[] = [
   },
   {
     rota: 'GET /bilheteria/cotacoes',
+    modulo: 'nucleo',
     papel: 'concorrente-premium',
     precoUsdc: '0.03',
     descricao:
@@ -46,6 +49,7 @@ export const OFERTAS: readonly Oferta[] = [
   },
   {
     rota: 'GET /mobilidade/tempo-de-trajeto',
+    modulo: 'nucleo',
     papel: 'complementar',
     precoUsdc: '0.02',
     descricao:
@@ -58,6 +62,39 @@ export const OFERTAS: readonly Oferta[] = [
       para: 'id do ponto de chegada',
       horario: 'HH:MM (saída)',
       modo: 'a-pe | carro | onibus',
+    },
+  },
+  {
+    rota: 'GET /hospedagem/catalogo',
+    modulo: 'hospedagem',
+    papel: 'concorrente-barato',
+    precoUsdc: '0.01',
+    descricao:
+      'Hotéis, pousadas, chalés e apartamentos: diária média, capacidade, nota e distância em linha reta até o objetivo. Útil para dicas e triagem.',
+    cobertura: 'Destinos de /destinos.',
+    atualizacao: 'Diária (06:00, horário de Brasília).',
+    parametros: {
+      destino: 'id do destino',
+      objetivo: 'id de um ponto de /destinos (opcional, ex.: praia-gonzaga)',
+      hospedes: '1 a 20 (opcional, filtra por capacidade)',
+    },
+  },
+  {
+    rota: 'GET /hospedagem/disponibilidade',
+    modulo: 'hospedagem',
+    papel: 'concorrente-premium',
+    precoUsdc: '0.03',
+    descricao:
+      'Para até 3 finalistas: disponibilidade nas datas, preço final com taxas, estrutura completa (quartos, camas, banheiros, cozinha, comodidades), avaliações com destaques, condições e fotos.',
+    cobertura: 'Destinos de /destinos, até 14 noites.',
+    atualizacao: 'Tempo real (no momento da consulta).',
+    parametros: {
+      destino: 'id do destino',
+      ids: 'ids separados por vírgula (1 a 3)',
+      checkin: 'AAAA-MM-DD',
+      checkout: 'AAAA-MM-DD (depois do check-in, até 14 noites)',
+      hospedes: '1 a 20',
+      objetivo: 'id de um ponto de /destinos (opcional)',
     },
   },
 ];

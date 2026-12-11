@@ -4,6 +4,11 @@ import { paymentMiddleware, x402ResourceServer } from '@x402/express';
 import express, { type Express } from 'express';
 import type { z } from 'zod';
 import { DESTINOS } from './data/destinos.js';
+import {
+  catalogoHospedagem,
+  disponibilidadeHospedagem,
+  registroFonte,
+} from './data/hospedagens.js';
 import { agendaCotacoes, bilheteriaCotacoes, tempoDeTrajeto } from './data/servicos.js';
 import { OFERTAS } from './ofertas.js';
 import { validarAntesDoPagamento, type schemas } from './validacao.js';
@@ -17,6 +22,8 @@ export interface SellerOptions {
   /** Relógio injetável, para testes determinísticos. */
   now?: () => Date;
   syncFacilitatorOnStart?: boolean;
+  /** Base das imagens ilustrativas (CloudFront). Vazio = caminho relativo. */
+  assetsUrl?: string;
 }
 
 export function buildRoutes(opts: Pick<SellerOptions, 'payTo' | 'network'>): RoutesConfig {
@@ -42,6 +49,7 @@ export function buildRoutes(opts: Pick<SellerOptions, 'payTo' | 'network'>): Rou
 
 export function createApp(opts: SellerOptions): Express {
   const now = opts.now ?? (() => new Date());
+  const assetsUrl = opts.assetsUrl ?? '';
   const app = express();
   app.disable('x-powered-by');
 
@@ -58,6 +66,7 @@ export function createApp(opts: SellerOptions): Express {
       dados: 'simulados (demo)',
       ofertas: OFERTAS.map((o) => ({
         rota: o.rota,
+        modulo: o.modulo,
         papel: o.papel,
         preco_usdc: o.precoUsdc,
         descricao: o.descricao,
@@ -84,6 +93,16 @@ export function createApp(opts: SellerOptions): Express {
         })),
       })),
     });
+  });
+
+  // Página "Ver na fonte" da demo: mostra o registro bruto com o aviso de fonte simulada.
+  app.get('/fontes/:id', (req, res) => {
+    const registro = registroFonte(req.params.id);
+    if (!registro) {
+      res.status(404).json({ erro: 'fonte_nao_encontrada' });
+      return;
+    }
+    res.json(registro);
   });
 
   // ---------- Rotas pagas (x402) ----------
@@ -121,6 +140,16 @@ export function createApp(opts: SellerOptions): Express {
   app.get('/mobilidade/tempo-de-trajeto', (_req, res) => {
     const p = res.locals.params as z.output<(typeof schemas)['/mobilidade/tempo-de-trajeto']>;
     res.json(tempoDeTrajeto(p));
+  });
+
+  app.get('/hospedagem/catalogo', (_req, res) => {
+    const p = res.locals.params as z.output<(typeof schemas)['/hospedagem/catalogo']>;
+    res.json(catalogoHospedagem(p, now(), assetsUrl));
+  });
+
+  app.get('/hospedagem/disponibilidade', (_req, res) => {
+    const p = res.locals.params as z.output<(typeof schemas)['/hospedagem/disponibilidade']>;
+    res.json(disponibilidadeHospedagem(p, now(), assetsUrl));
   });
 
   return app;

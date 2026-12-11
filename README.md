@@ -22,12 +22,16 @@ docs/      especificação e pipeline
 
 ## Seller
 
+As 3 primeiras são a trilha Viagens do enunciado; as 2 de hospedagem são a extensão (pendente de aprovação do mentor).
+
 | Rota                                 | Preço (USDC) | Papel                                   |
 | ------------------------------------ | -----------: | --------------------------------------- |
 | `GET /agenda/cotacoes`               |         0,01 | concorrente barato (atualização diária) |
 | `GET /bilheteria/cotacoes`           |         0,03 | concorrente premium (vagas agora)       |
 | `GET /mobilidade/tempo-de-trajeto`   |         0,02 | complementar                            |
-| `GET /ofertas`, `/destinos`, `/health` |       grátis | catálogo de ofertas, destinos e saúde   |
+| `GET /hospedagem/catalogo`          |         0,01 | concorrente barato: diária média, nota, distância em linha reta |
+| `GET /hospedagem/disponibilidade`    |         0,03 | concorrente premium: disponibilidade, preço final, estrutura, fotos (até 3 finalistas) |
+| `GET /ofertas`, `/destinos`, `/fontes/:id`, `/health` | grátis | catálogo de ofertas, destinos, fonte simulada e saúde |
 
 ```bash
 cd seller

@@ -28,6 +28,25 @@ function withAtracao<T extends { destino: Destino; atracao: string }>(v: T, ctx:
   return { ...v, atracao };
 }
 
+function withObjetivo<T extends { destino: Destino; objetivo?: string | undefined }>(
+  v: T,
+  ctx: z.RefinementCtx,
+) {
+  if (v.objetivo === undefined) return { ...v, objetivo: undefined };
+  const objetivo = v.destino.pontos.find((p) => p.id === v.objetivo);
+  if (!objetivo) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['objetivo'],
+      message: `ponto desconhecido: ${v.objetivo}`,
+    });
+    return z.NEVER;
+  }
+  return { ...v, objetivo };
+}
+
+const DIA_MS = 86_400_000;
+
 export const schemas = {
   '/agenda/cotacoes': z
     .object({
@@ -62,6 +81,38 @@ export const schemas = {
       }
       return { ...v, origem, para };
     }),
+  '/hospedagem/catalogo': z
+    .object({
+      destino: destinoId,
+      objetivo: z.string().optional(),
+      hospedes: z.coerce.number().int().min(1).max(20).optional(),
+    })
+    .transform(withObjetivo),
+  '/hospedagem/disponibilidade': z
+    .object({
+      destino: destinoId,
+      ids: z
+        .string()
+        .transform((s) =>
+          s
+            .split(',')
+            .map((x) => x.trim())
+            .filter(Boolean),
+        )
+        .pipe(z.array(z.string()).min(1).max(3)),
+      checkin: data,
+      checkout: data,
+      hospedes: z.coerce.number().int().min(1).max(20),
+      objetivo: z.string().optional(),
+    })
+    .refine(
+      (v) => {
+        const n = (Date.parse(v.checkout) - Date.parse(v.checkin)) / DIA_MS;
+        return n >= 1 && n <= 14;
+      },
+      { error: 'checkout deve ser de 1 a 14 noites depois do checkin', path: ['checkout'] },
+    )
+    .transform(withObjetivo),
 } as const;
 
 export type PaidPath = keyof typeof schemas;

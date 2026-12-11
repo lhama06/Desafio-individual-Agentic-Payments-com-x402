@@ -7,6 +7,7 @@ import {
   localNow,
   tempoDeTrajeto,
 } from '../src/data/servicos.js';
+import { catalogoHospedagem, disponibilidadeHospedagem } from '../src/data/hospedagens.js';
 import { createRng, hashSeed } from '../src/rng.js';
 import { AGORA } from './helpers.js';
 
@@ -131,5 +132,31 @@ describe('config', () => {
 
   it('recusa endereço inválido', () => {
     expect(() => loadConfig({ PAY_TO_ADDRESS: 'abc' })).toThrow(/PAY_TO_ADDRESS/);
+  });
+});
+
+describe('hospedagem', () => {
+  it('é determinística e recusa grupo maior que a capacidade', () => {
+    const p = {
+      destino: santos,
+      ids: ['stos-pousada-embare'],
+      checkin: '2027-01-15',
+      checkout: '2027-01-18',
+      hospedes: 5,
+      objetivo: undefined,
+    };
+    const a = disponibilidadeHospedagem(p, AGORA, '');
+    expect(disponibilidadeHospedagem(p, AGORA, '')).toEqual(a);
+    expect(a.hospedagens[0]).toMatchObject({
+      disponivel: false,
+      motivo_indisponivel: 'capacidade menor que o grupo',
+      datas: { noites: 3 },
+    });
+  });
+
+  it('catálogo sem objetivo não traz distância', () => {
+    const c = catalogoHospedagem({ destino: santos }, AGORA, 'https://cdn.exemplo');
+    expect(c.hospedagens[0]?.localizacao).not.toHaveProperty('distancia_objetivo_m');
+    expect(c.hospedagens[0]?.foto_capa?.url).toMatch(/^https:\/\/cdn\.exemplo\/demo\/fotos\//);
   });
 });

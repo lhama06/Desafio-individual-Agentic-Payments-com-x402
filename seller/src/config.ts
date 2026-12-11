@@ -8,6 +8,7 @@ const schema = z.object({
     .default('eip155:84532'),
   FACILITATOR_URL: z.url().default('https://x402.org/facilitator'),
   PORT: z.coerce.number().int().positive().default(4021),
+  ASSETS_URL: z.string().default(''),
 });
 
 export type Config = z.infer<typeof schema>;

@@ -30,6 +30,9 @@ const ROTAS = {
     '/bilheteria/cotacoes?destino=santos&atracao=passeio-de-barco&data=2026-12-11&pessoas=4',
   mobilidade:
     '/mobilidade/tempo-de-trajeto?destino=santos&origem=aquario&para=cais-escuna&horario=14:00&modo=a-pe',
+  catalogo: '/hospedagem/catalogo?destino=santos&objetivo=praia-gonzaga&hospedes=4',
+  disponibilidade:
+    '/hospedagem/disponibilidade?destino=santos&ids=stos-chale-mar-azul,stos-hotel-orla-gonzaga,nao-existe&checkin=2027-01-15&checkout=2027-01-17&hospedes=4&objetivo=praia-gonzaga',
 };
 
 describe('rotas gratuitas', () => {
@@ -38,7 +41,7 @@ describe('rotas gratuitas', () => {
     expect(res.status).toBe(200);
   });
 
-  it('GET /ofertas publica preço, cobertura e atualização das 3 rotas', async () => {
+  it('GET /ofertas publica preço, cobertura e atualização de todas as rotas pagas', async () => {
     const res = await request(testApp().app).get('/ofertas');
     expect(res.status).toBe(200);
     const body = res.body as {
@@ -52,6 +55,8 @@ describe('rotas gratuitas', () => {
       ['GET /agenda/cotacoes', '0.01'],
       ['GET /bilheteria/cotacoes', '0.03'],
       ['GET /mobilidade/tempo-de-trajeto', '0.02'],
+      ['GET /hospedagem/catalogo', '0.01'],
+      ['GET /hospedagem/disponibilidade', '0.03'],
     ]);
     for (const o of body.ofertas) {
       expect(o.cobertura).not.toBe('');
@@ -72,6 +77,8 @@ describe('rotas pagas sem pagamento: HTTP 402', () => {
     ['agenda', ROTAS.agenda, '10000'],
     ['bilheteria', ROTAS.bilheteria, '30000'],
     ['mobilidade', ROTAS.mobilidade, '20000'],
+    ['catálogo de hospedagem', ROTAS.catalogo, '10000'],
+    ['disponibilidade de hospedagem', ROTAS.disponibilidade, '30000'],
   ])('%s anuncia preço, rede, ativo e destinatário', async (_nome, rota, amount) => {
     const res = await request(testApp().app).get(rota);
     expect(res.status).toBe(402);
@@ -85,6 +92,18 @@ describe('rotas pagas sem pagamento: HTTP 402', () => {
       payTo: PAY_TO,
     });
     expect(required.accepts[0]?.asset.toLowerCase()).toBe(USDC_BASE_SEPOLIA.toLowerCase());
+  });
+});
+
+describe('página da fonte simulada', () => {
+  it('mostra o registro com o aviso', async () => {
+    const res = await request(testApp().app).get('/fontes/stos-chale-mar-azul');
+    expect(res.status).toBe(200);
+    expect((res.body as { aviso: string }).aviso).toMatch(/Fonte simulada/);
+  });
+
+  it('404 para id desconhecido', async () => {
+    expect((await request(testApp().app).get('/fontes/x')).status).toBe(404);
   });
 });
 
@@ -111,6 +130,19 @@ describe('validação antes do pagamento', () => {
     [
       'horário inválido',
       '/mobilidade/tempo-de-trajeto?destino=santos&origem=aquario&para=cais-escuna&horario=25:00&modo=a-pe',
+    ],
+    ['objetivo desconhecido', '/hospedagem/catalogo?destino=santos&objetivo=lua'],
+    [
+      'mais de 3 finalistas',
+      '/hospedagem/disponibilidade?destino=santos&ids=a,b,c,d&checkin=2027-01-15&checkout=2027-01-17&hospedes=2',
+    ],
+    [
+      'checkout antes do checkin',
+      '/hospedagem/disponibilidade?destino=santos&ids=a&checkin=2027-01-17&checkout=2027-01-15&hospedes=2',
+    ],
+    [
+      'mais de 14 noites',
+      '/hospedagem/disponibilidade?destino=santos&ids=a&checkin=2027-01-01&checkout=2027-01-20&hospedes=2',
     ],
   ])('%s recebe 400, sem pedir pagamento', async (_nome, rota) => {
     const res = await request(testApp().app).get(rota);
@@ -163,6 +195,55 @@ describe('rotas pagas com pagamento', () => {
     const mob = await pagar(ROTAS.mobilidade);
     expect(mob.status).toBe(200);
     expect((mob.body as { duracao_min: number }).duracao_min).toBeGreaterThan(0);
+  });
+
+  it('catálogo traz distância em linha reta e marca o que não foi verificado', async () => {
+    const res = await pagar(ROTAS.catalogo);
+    expect(res.status).toBe(200);
+    const body = res.body as {
+      hospedagens: {
+        capacidade: number;
+        localizacao: { distancia_objetivo_m: number };
+        verificado: { estrutura_completa: boolean };
+        fonte: { tipo: string; url: string };
+      }[];
+    };
+    expect(body.hospedagens.length).toBeGreaterThan(3);
+    for (const h of body.hospedagens) {
+      expect(h.capacidade).toBeGreaterThanOrEqual(4);
+      expect(h.localizacao.distancia_objetivo_m).toBeGreaterThan(0);
+      expect(h.verificado.estrutura_completa).toBe(false);
+      expect(h.fonte.tipo).toBe('simulada');
+    }
+  });
+
+  it('disponibilidade traz a ficha completa dos finalistas', async () => {
+    const res = await pagar(ROTAS.disponibilidade);
+    expect(res.status).toBe(200);
+    const body = res.body as {
+      hospedagens: {
+        id: string;
+        encontrado: boolean;
+        datas?: { noites: number };
+        preco?: { total: number; taxas: number };
+        estrutura?: { quartos: number; banheiros: number; cozinha: { tipo: string } };
+        fotos?: { ilustrativa: boolean }[];
+        fonte?: { url: string; consultado_em: string };
+      }[];
+    };
+    const [chale, hotel, inexistente] = body.hospedagens;
+    expect(chale).toMatchObject({
+      id: 'stos-chale-mar-azul',
+      encontrado: true,
+      datas: { noites: 2 },
+    });
+    expect(chale?.estrutura?.cozinha.tipo).toBe('completa');
+    expect(hotel?.estrutura?.cozinha.tipo).toBe('nenhuma');
+    expect(chale?.preco?.total).toBeGreaterThan(chale?.preco?.taxas ?? 0);
+    expect(chale?.fotos).toHaveLength(5);
+    expect(chale?.fotos?.every((f) => f.ilustrativa)).toBe(true);
+    expect(chale?.fonte?.url).toBe('/fontes/stos-chale-mar-azul');
+    expect(inexistente).toEqual({ id: 'nao-existe', encontrado: false });
   });
 
   it('pagamento inválido não entrega o dado nem liquida', async () => {
