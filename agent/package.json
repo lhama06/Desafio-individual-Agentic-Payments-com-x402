@@ -7,6 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "tarefa": "tsx scripts/tarefa.ts",
     "kms:endereco": "tsx scripts/kms-endereco.ts",
     "primeira-compra": "tsx scripts/primeira-compra.ts",
     "lint": "eslint .",
@@ -17,6 +18,7 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "3.1189.0",
     "@aws-sdk/client-kms": "3.1189.0",
     "@x402/core": "2.34.0",
     "@x402/evm": "2.34.0",

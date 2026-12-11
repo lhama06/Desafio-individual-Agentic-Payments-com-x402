@@ -71,3 +71,16 @@ KMS_KEY_ID=alias/x402-buyer SELLER_URL=http://localhost:4021 TETO_USDC=0.05 npm 
 ```
 
 O script imprime o dado comprado e o recibo com o link da transação no explorador da Base Sepolia.
+
+## Agente (linha de comando)
+
+O agente usa o Bedrock (API Converse) com 4 ferramentas: `registrar_pedido`, `listar_ofertas` e `listar_destinos` (grátis)
+e `comprar_consulta` (x402). O modo vem do contexto do pedido: **dicas** (só consultas baratas), **planejar** (premium para
+os finalistas) e **guia_local** (a trilha original: bilheteria e trajeto). O teto é calculado pelo código a partir do
+pedido estruturado, ou vem de `TETO_USDC` (teto manual); o modelo nunca o altera.
+
+```bash
+cd agent
+KMS_KEY_ID=alias/x402-buyer BEDROCK_MODEL_ID=<modelo> SELLER_URL=http://localhost:4021 SELLER_PAY_TO=0x... \
+TETO_USDC=0.03 npm run tarefa -- "Somos 4, estamos no Aquário de Santos. Dá para fazer o passeio de barco hoje?"
+```

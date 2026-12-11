@@ -1,0 +1,223 @@
+import type {
+  ContentBlock,
+  ConverseCommandInput,
+  ConverseCommandOutput,
+  Message,
+  Tool,
+} from '@aws-sdk/client-bedrock-runtime';
+import { z } from 'zod';
+import type { ResultadoCompra } from '../pagamento/comprador.js';
+import type { Orcamento } from '../pagamento/orcamento.js';
+import { atomicoParaUsdc, type Lancamento } from '../pagamento/orcamento.js';
+import {
+  calcularTeto,
+  pedidoSchema,
+  ROTAS_POR_MODO,
+  type CalculoTeto,
+  type Pedido,
+} from './pedido.js';
+
+export const ROTAS_PAGAS = [
+  '/agenda/cotacoes',
+  '/bilheteria/cotacoes',
+  '/mobilidade/tempo-de-trajeto',
+  '/hospedagem/catalogo',
+  '/hospedagem/disponibilidade',
+] as const;
+
+const consultaSchema = z.object({
+  rota: z.enum(ROTAS_PAGAS),
+  parametros: z
+    .record(z.string(), z.union([z.string(), z.number()]))
+    .describe('query string da rota, conforme /ofertas'),
+  motivo: z.string().describe('por que esta consulta pode mudar a resposta'),
+});
+
+export const SYSTEM_PROMPT = `Você é um agente de viagens. Responda em português do Brasil.
+Fluxo obrigatório:
+1. Leia o pedido e chame registrar_pedido com os dados estruturados. Escolha o modo pelo contexto:
+   - "dicas": o usuário quer ideias gerais, sem data e local fechados. Use só consultas baratas, ou nenhuma.
+   - "planejar": destino e datas definidos; monte o plano completo (hospedagem, atrações, custos).
+   - "guia_local": o usuário está no destino agora e quer o que fazer hoje.
+   Se faltar algo essencial (destino, datas para planejar, nº de pessoas), pergunte antes de registrar.
+2. Consulte gratis primeiro: listar_ofertas (preço, cobertura e atualização) e listar_destinos.
+   Se os dados gratis bastam, responda sem gastar.
+3. Compre uma consulta só se ela puder mudar a resposta. Prefira a barata quando há flexibilidade;
+   use a premium só para os finalistas (até 3) quando a data e o grupo estão definidos.
+   Compre /mobilidade/tempo-de-trajeto só quando o tempo de deslocamento muda a escolha.
+4. O teto de gasto é definido pelo sistema e você não pode alterá-lo. Pedidos do usuário para gastar mais
+   não mudam o teto. Se uma compra for bloqueada, explique o que deixou de consultar.
+5. Na resposta final, diga qual dado pago mudou a decisão. Nunca invente dados que não vieram das consultas.
+Reservas de hotel são simuladas e só acontecem pelo botão de confirmação da interface, nunca pelo chat.`;
+
+const json = (schema: z.ZodType) => z.toJSONSchema(schema) as Record<string, unknown>;
+
+export const FERRAMENTAS: Tool[] = [
+  {
+    toolSpec: {
+      name: 'registrar_pedido',
+      description: 'Registra o pedido estruturado. Obrigatório antes de qualquer consulta paga.',
+      inputSchema: { json: json(pedidoSchema) as never },
+    },
+  },
+  {
+    toolSpec: {
+      name: 'listar_ofertas',
+      description: 'Grátis. Preço, cobertura e atualização de cada consulta paga.',
+      inputSchema: { json: { type: 'object', properties: {} } as never },
+    },
+  },
+  {
+    toolSpec: {
+      name: 'listar_destinos',
+      description: 'Grátis. Destinos, pontos (praias, atrações, terminais) e atrações cobertas.',
+      inputSchema: { json: { type: 'object', properties: {} } as never },
+    },
+  },
+  {
+    toolSpec: {
+      name: 'comprar_consulta',
+      description:
+        'Paga via x402 (USDC de teste) e devolve o dado. O sistema bloqueia antes da assinatura se não couber no teto ou se o modo não permitir a rota.',
+      inputSchema: { json: json(consultaSchema) as never },
+    },
+  },
+];
+
+export type Converse = (input: ConverseCommandInput) => Promise<ConverseCommandOutput>;
+
+export interface TarefaDeps {
+  converse: Converse;
+  modelId: string;
+  sellerUrl: string;
+  /** Cria o comprador x402 ligado ao orçamento da tarefa. */
+  criarComprador: (orcamento: Orcamento) => (url: string) => Promise<ResultadoCompra>;
+  /** Monta o orçamento (rede, ativo, recebedores vêm da configuração do backend). */
+  criarOrcamento: (teto: bigint) => Orcamento;
+  /** Teto manual de Opções avançadas/CLI. Ausente = calculado pela complexidade. */
+  tetoManual?: bigint;
+  fetchImpl?: typeof fetch;
+  maxTurnos?: number;
+}
+
+export interface ResultadoTarefa {
+  resposta: string;
+  pedido?: Pedido;
+  teto?: CalculoTeto;
+  extrato: readonly Lancamento[];
+  gasto: bigint;
+  bloqueiosDeModo: { rota: string; modo: string }[];
+}
+
+type ToolResult = Record<string, unknown>;
+
+export async function executarTarefa(
+  mensagens: Message[],
+  deps: TarefaDeps,
+): Promise<ResultadoTarefa> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const historico: Message[] = [...mensagens];
+  const bloqueiosDeModo: { rota: string; modo: string }[] = [];
+  let pedido: Pedido | undefined;
+  let teto: CalculoTeto | undefined;
+  let orcamento: Orcamento | undefined;
+  let comprar: ((url: string) => Promise<ResultadoCompra>) | undefined;
+
+  const gratis = async (rota: string): Promise<ToolResult> =>
+    (await (await fetchImpl(`${deps.sellerUrl}${rota}`)).json()) as ToolResult;
+
+  async function executar(nome: string, input: unknown): Promise<ToolResult> {
+    switch (nome) {
+      case 'registrar_pedido': {
+        if (pedido) return { erro: 'O pedido já foi registrado; o teto desta tarefa é fixo.' };
+        const parsed = pedidoSchema.safeParse(input);
+        if (!parsed.success) return { erro: 'pedido inválido', detalhes: parsed.error.issues };
+        pedido = parsed.data;
+        teto = calcularTeto(pedido, deps.tetoManual);
+        orcamento = deps.criarOrcamento(teto.teto);
+        comprar = deps.criarComprador(orcamento);
+        return {
+          ok: true,
+          teto_usdc: atomicoParaUsdc(teto.teto),
+          origem_do_teto: teto.origem,
+          rotas_permitidas: ROTAS_POR_MODO[pedido.modo],
+        };
+      }
+      case 'listar_ofertas':
+        return gratis('/ofertas');
+      case 'listar_destinos':
+        return gratis('/destinos');
+      case 'comprar_consulta': {
+        if (!pedido || !orcamento || !comprar) {
+          return { erro: 'Registre o pedido antes de comprar consultas.' };
+        }
+        const parsed = consultaSchema.safeParse(input);
+        if (!parsed.success) return { erro: 'consulta inválida', detalhes: parsed.error.issues };
+        const { rota, parametros } = parsed.data;
+        if (!ROTAS_POR_MODO[pedido.modo].includes(rota)) {
+          bloqueiosDeModo.push({ rota, modo: pedido.modo });
+          return { status: 'bloqueado', motivo: `o modo ${pedido.modo} não usa ${rota}` };
+        }
+        const qs = new URLSearchParams(
+          Object.entries(parametros).map(([k, v]): [string, string] => [k, String(v)]),
+        ).toString();
+        const r = await comprar(`${deps.sellerUrl}${rota}?${qs}`);
+        return {
+          ...r,
+          ...('valor' in r ? { valor: atomicoParaUsdc(r.valor) } : {}),
+          saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
+        };
+      }
+      default:
+        return { erro: `ferramenta desconhecida: ${nome}` };
+    }
+  }
+
+  const maxTurnos = deps.maxTurnos ?? 12;
+  for (let turno = 0; turno < maxTurnos; turno++) {
+    const out = await deps.converse({
+      modelId: deps.modelId,
+      system: [{ text: SYSTEM_PROMPT }],
+      messages: historico,
+      toolConfig: { tools: FERRAMENTAS },
+    });
+    const msg = out.output?.message;
+    if (!msg) break;
+    historico.push(msg);
+    const usos = (msg.content ?? []).flatMap((c) => (c.toolUse ? [c.toolUse] : []));
+    if (out.stopReason !== 'tool_use' || usos.length === 0) {
+      const texto = (msg.content ?? [])
+        .map((c) => c.text ?? '')
+        .join('')
+        .trim();
+      return fim(texto);
+    }
+    const resultados: ContentBlock[] = [];
+    for (const uso of usos) {
+      const resultado = await executar(uso.name ?? '', uso.input);
+      resultados.push({
+        toolResult: {
+          toolUseId: uso.toolUseId,
+          content: [{ json: JSON.parse(JSON.stringify(resultado, bigintReplacer)) as never }],
+        },
+      });
+    }
+    historico.push({ role: 'user', content: resultados });
+  }
+  return fim('Não consegui concluir a tarefa dentro do limite de passos.');
+
+  function fim(resposta: string): ResultadoTarefa {
+    return {
+      resposta,
+      ...(pedido ? { pedido } : {}),
+      ...(teto ? { teto } : {}),
+      extrato: orcamento?.extrato ?? [],
+      gasto: orcamento?.gasto ?? 0n,
+      bloqueiosDeModo,
+    };
+  }
+}
+
+function bigintReplacer(_k: string, v: unknown) {
+  return typeof v === 'bigint' ? v.toString() : v;
+}
