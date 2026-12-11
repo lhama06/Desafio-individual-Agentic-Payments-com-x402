@@ -1,6 +1,6 @@
 # Especificação · Trilha Viagens estendida ("Roteiro Inteligente")
 
-Status: rascunho v1.0 · Enquadramento: demo de um produto comercial real (10/12/2026) · Autor: paulo · Antes de codar, validar os itens marcados com ⚠️ com o mentor Gabriel.
+Status: rascunho v1.1 · Enquadramento: demo de um produto comercial real (10/12/2026) · Autor: paulo · Antes de codar, validar os itens marcados com ⚠️ com o mentor Gabriel.
 
 ## 1. Problema e proposta
 
@@ -8,15 +8,17 @@ Status: rascunho v1.0 · Enquadramento: demo de um produto comercial real (10/12
 
 **Hoje.** A pessoa abre vários sites, escolhe o hotel mais barato ou o primeiro bem avaliado, não confere clima nem distância real até a praia e descobre problemas lá.
 
-**Proposta.** Um agente que planeja a viagem completa e compra, via x402, só a informação que muda a decisão. Ele tem três modos:
+**Proposta.** Um agente que ajuda a decidir e planejar a viagem e compra, via x402, só a informação que muda a decisão. **O modo é escolhido pelo contexto do que o usuário escreve** (enquadramento enviado ao Gabriel em 11/12):
 
-| Modo | Pedido típico | O que o agente entrega |
-|---|---|---|
-| **A · Viagem com data** | "Quero ir a Santos de 16 a 18/01, 4 pessoas, até R$ 1.500." | Hospedagem ranqueada por preço e distância até a praia, alerta de clima, passagem, roteiro do dia e reserva simulada após confirmação. |
-| **B · Melhor época** | "Quero ir à praia em Santos, mas não sei quando." | Ranking de períodos (clima histórico, eventos, faixa de preço) e o porquê de cada um. |
-| **C · Guia turístico** | "O que fazer em Santos no sábado? Onde comer bem?" | Atrações e restaurantes com nota, comentários resumidos e tempo de trajeto entre eles. |
+| Modo | Pedido típico | Consultas que usa | O que o agente entrega |
+|---|---|---|---|
+| **1 · Dicas** | "Quero dicas para uma viagem de praia em Santos." | Só as **baratas** (`/agenda/cotacoes`, `/hospedagem/catalogo`) ou nenhuma | Dicas gerais: faixa de preço de hospedagem e atrações, melhores dias para economizar. Custo baixo. |
+| **2 · Planejar viagem** | "Quero ir a Santos de 16 a 18/01, 4 pessoas, até R$ 1.500, perto da praia." | As **premium** para os finalistas (`/hospedagem/disponibilidade`, `/bilheteria/cotacoes`) + `/mobilidade` quando muda a escolha | Plano completo com hospedagem ranqueada por preço e distância até o objetivo, atrações e custos; **reserva simulada** após confirmação. |
+| **3 · Guia local agora** | "Estou no Aquário de Santos agora, somos 4. O que dá para fazer hoje?" | A **trilha original**: `/bilheteria/cotacoes` (vagas agora), `/mobilidade/tempo-de-trajeto`, `/agenda/cotacoes` se for para outro dia | Atividades com vagas para o grupo e horário que cabe no trajeto. |
 
-Os modos se encadeiam: B escolhe a data e vira A. A termina com C para montar o roteiro.
+Os modos se encadeiam: as dicas podem virar um plano, e um plano pode terminar com o guia local no dia.
+
+**Escopo pedido ao Gabriel:** os 3 endpoints da trilha intactos + **2 extras** (`/hospedagem/catalogo`, barato, e `/hospedagem/disponibilidade`, premium). Os demais módulos da seção 2.1 (transporte, clima, câmbio, guia, eventos) ficam como evolução do produto e só entram se houver tempo e aprovação.
 
 ## 2. Princípio de estrutura: núcleo da trilha + módulos no mesmo formato
 
@@ -36,13 +38,13 @@ As extensões do paulo entram como **módulos que repetem esse formato**: um for
 |---|---|---:|---|---|
 | Hospedagem | `GET /hospedagem/catalogo` | 0,01 | Hotéis, chalés e apartamentos: tipo, diária média, capacidade, nota média, distância em linha reta até pontos de interesse e 1 foto de capa. Atualização diária. | Datas flexíveis, triagem inicial. |
 | Hospedagem | `GET /hospedagem/disponibilidade` | 0,03 | Disponibilidade real para as datas e nº de hóspedes, preço final com taxas, política de cancelamento, **estrutura completa** (quartos, camas, banheiros, cozinha, comodidades) e **galeria de fotos** (seção 3.3). | Data fixa e grupo definido, antes de reservar. |
-| Transporte | `GET /transporte/tarifas` | 0,01 | Ônibus e voos (nacionais e internacionais) por rota e dia: faixa de preço por pessoa, horários típicos de partida, duração média, nº de escalas, empresas. Atualização diária. | Comparar dias e modais com datas flexíveis (modo B) e triagem inicial. |
+| Transporte | `GET /transporte/tarifas` | 0,01 | Ônibus e voos (nacionais e internacionais) por rota e dia: faixa de preço por pessoa, horários típicos de partida, duração média, nº de escalas, empresas. Atualização diária. | Comparar dias e modais com datas flexíveis (planejamento futuro) e triagem inicial. |
 | Transporte | `GET /transporte/assentos` | 0,03 | Para a data escolhida: cada opção com empresa, horário de partida e chegada, duração, escalas/conexões, assentos disponíveis, preço final por pessoa e **total do grupo** (com taxas e bagagem). | Data fixa e grupo definido, só para os finalistas, antes de reservar. |
 | Clima | `GET /clima/historico` | 0,01 | Médias mensais: dias de chuva, temperatura, temperatura da água. | Viagem a mais de 10 dias ou sem data. |
 | Clima | `GET /clima/previsao` | 0,02 | Previsão diária até 10 dias com alertas (chuva forte, granizo, ressaca). | Viagem nos próximos 10 dias. |
 | Guia | `GET /guia/pontos` | 0,01 | Atrações e restaurantes: categoria, faixa de preço, nota média (1–5) e nº de avaliações. | Lista geral, usuário sem exigência. |
 | Guia | `GET /guia/avaliacoes` | 0,03 | Distribuição de estrelas, comentários recentes resumidos, horários de pico, opções (vegano, acessível, kids). | Usuário com restrição ou empate entre finalistas. |
-| Eventos | `GET /eventos/calendario` | 0,02 | Feriados, festivais, shows e eventos que mudam lotação e preço. | Modo B (escolha de época). |
+| Eventos | `GET /eventos/calendario` | 0,02 | Feriados, festivais, shows e eventos que mudam lotação e preço. | Escolha de época (evolução). |
 | Câmbio | `GET /cambio/referencia` | 0,01 | Cotação comercial de referência do dia (ex.: EUR/BRL), atualização diária. | Comparar opções em moedas diferentes, planejamento futuro. |
 | Câmbio | `GET /cambio/custo-efetivo` | 0,02 | Custo efetivo em reais por forma de pagamento (cartão internacional, conta global, espécie), com spread e IOF vigente. | Antes de reservar algo em moeda estrangeira, quando a forma de pagamento muda o vencedor. |
 
@@ -274,7 +276,7 @@ O enunciado exige que o teto possa ser configurado antes da execução. Por isso
 - **Limite absoluto: 0,50 USDC por tarefa** (orientação do Gabriel), fixo no código e na IaC.
 - **Tarefa = uma sessão de planejamento** (pode ter várias mensagens de esclarecimento). O saldo não renova a cada mensagem.
 - Ledger: `disponível = teto − gastos confirmados − reservas pendentes`. Antes de assinar, o backend valida rede (Base Sepolia), ativo (USDC), destinatário (wallet do seller na allowlist) e valor ≤ disponível. Se não couber, bloqueia antes da assinatura e registra.
-- Custo típico por modo: A ≈ 0,10–0,25 · B ≈ 0,04–0,08 · C ≈ 0,04–0,10.
+- Custo típico por modo (com os 5 endpoints do escopo atual): dicas ≈ 0,00–0,02 · guia local ≈ 0,03–0,07 · planejar viagem ≈ 0,05–0,12.
 
 ## 5. Arquitetura (resumo)
 
