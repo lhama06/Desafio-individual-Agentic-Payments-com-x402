@@ -24,7 +24,7 @@ Os nomes abaixo são os `context` exigidos pelo ruleset. Renomear um job quebra 
 
 | Check               | Ferramenta                                               | Bloqueia?                    |
 | ------------------- | -------------------------------------------------------- | ---------------------------- |
-| `quality`           | Prettier · ESLint (`strictTypeChecked`) · `tsc --noEmit` · Vitest com cobertura ≥ 80% | Sim |
+| `quality`, `quality-agent` | Prettier · ESLint (`strictTypeChecked`) · `tsc --noEmit` · Vitest com cobertura ≥ 80% | Sim |
 | `infra`             | `cdk synth` com cdk-nag `AwsSolutionsChecks`             | Entra quando `infra/` existir |
 | `semgrep`           | `p/default` + regras de `.semgrep/`                      | Só severidade `ERROR`        |
 | `secrets`           | gitleaks no histórico                                    | Sim                          |

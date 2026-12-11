@@ -11,7 +11,7 @@ ela é a fonte da verdade para endpoints, preços, regras de compra e orçamento
 | Pasta     | O que é                                                                 |
 | --------- | ----------------------------------------------------------------------- |
 | `seller/` | API Express que vende os dados (rotas protegidas pelo middleware x402). |
-| `agent/`  | Agente buyer (próximo passo).                                           |
+| `agent/`  | Buyer: carteira KMS, orçamento (teto) e cliente x402. Agente a seguir.  |
 | `infra/`  | CDK (próximo passo). Deploy é **manual**, nunca pela CI.                |
 
 ## Regras que não se negociam
@@ -28,7 +28,7 @@ ela é a fonte da verdade para endpoints, preços, regras de compra e orçamento
 ## Como trabalhar
 
 ```bash
-cd seller && npm ci
+cd seller && npm ci   # e o mesmo em agent/
 npm run check   # o mesmo que a CI roda: format, lint, tipos, testes com cobertura
 ```
 

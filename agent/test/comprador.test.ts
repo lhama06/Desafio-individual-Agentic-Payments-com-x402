@@ -1,0 +1,155 @@
+import { privateKeyToAccount } from 'viem/accounts';
+import { describe, expect, it } from 'vitest';
+import { criarComprador } from '../src/pagamento/comprador.js';
+import { Orcamento, usdcParaAtomico } from '../src/pagamento/orcamento.js';
+
+const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+const SELLER = '0x1111111111111111111111111111111111111111';
+const REDE = 'eip155:84532';
+const account = privateKeyToAccount(
+  '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
+);
+
+const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64');
+
+/** Seller falso: 402 sem pagamento; 200 + PAYMENT-RESPONSE com pagamento. */
+function fakeSeller(opts: { amount: string; payTo?: string; free?: boolean; fail?: number }) {
+  const calls: { paid: boolean }[] = [];
+  const impl = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const req = new Request(input, init);
+    const paid = req.headers.has('PAYMENT-SIGNATURE');
+    calls.push({ paid });
+    if (opts.free) return Promise.resolve(Response.json({ ok: true }));
+    if (!paid) {
+      const required = {
+        x402Version: 2,
+        resource: { url: req.url, description: 'teste', mimeType: 'application/json' },
+        accepts: [
+          {
+            scheme: 'exact',
+            network: REDE,
+            amount: opts.amount,
+            asset: USDC,
+            payTo: opts.payTo ?? SELLER,
+            maxTimeoutSeconds: 60,
+            extra: { name: 'USDC', version: '2' },
+          },
+        ],
+      };
+      return Promise.resolve(
+        new Response(JSON.stringify({}), {
+          status: 402,
+          headers: { 'PAYMENT-REQUIRED': b64(required), 'content-type': 'application/json' },
+        }),
+      );
+    }
+    if (opts.fail) return Promise.resolve(new Response('erro', { status: opts.fail }));
+    return Promise.resolve(
+      Response.json(
+        { dado: 42 },
+        {
+          headers: {
+            'PAYMENT-RESPONSE': b64({ success: true, transaction: '0xtx', network: REDE }),
+          },
+        },
+      ),
+    );
+  };
+  return { impl: impl, calls };
+}
+
+const orcamento = (teto: string) =>
+  new Orcamento({ teto: usdcParaAtomico(teto), rede: REDE, ativo: USDC, recebedores: [SELLER] });
+
+describe('comprador x402', () => {
+  it('paga, recebe o dado e confirma no extrato', async () => {
+    const o = orcamento('0.05');
+    const seller = fakeSeller({ amount: '30000' });
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: o,
+      fetchImpl: seller.impl,
+    });
+    const r = await comprar('http://seller/bilheteria/cotacoes');
+    expect(r).toMatchObject({
+      status: 'pago',
+      dados: { dado: 42 },
+      valor: 30_000n,
+      transacao: '0xtx',
+    });
+    expect(o.gasto).toBe(30_000n);
+    expect(seller.calls).toEqual([{ paid: false }, { paid: true }]);
+  });
+
+  it('bloqueia antes de assinar quando o teto não cobre', async () => {
+    const o = orcamento('0.01');
+    const seller = fakeSeller({ amount: '20000' });
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: o,
+      fetchImpl: seller.impl,
+    });
+    const r = await comprar('http://seller/mobilidade');
+    expect(r.status).toBe('bloqueado');
+    // Nenhuma requisição com assinatura saiu.
+    expect(seller.calls.every((c) => !c.paid)).toBe(true);
+    expect(o.gasto).toBe(0n);
+  });
+
+  it('bloqueia destinatário fora da lista', async () => {
+    const seller = fakeSeller({
+      amount: '10000',
+      payTo: '0x9999999999999999999999999999999999999999',
+    });
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: orcamento('0.05'),
+      fetchImpl: seller.impl,
+    });
+    const r = await comprar('http://seller/agenda');
+    expect(r).toMatchObject({ status: 'bloqueado' });
+  });
+
+  it('libera a reserva se o seller falhar depois do pagamento', async () => {
+    const o = orcamento('0.05');
+    const seller = fakeSeller({ amount: '10000', fail: 500 });
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: o,
+      fetchImpl: seller.impl,
+    });
+    const r = await comprar('http://seller/agenda');
+    expect(r).toMatchObject({ status: 'falhou', httpStatus: 500 });
+    expect(o.gasto).toBe(0n);
+    expect(o.disponivel).toBe(50_000n);
+  });
+
+  it('rota grátis não gasta', async () => {
+    const o = orcamento('0.05');
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: o,
+      fetchImpl: fakeSeller({ amount: '0', free: true }).impl,
+    });
+    expect(await comprar('http://seller/ofertas')).toEqual({
+      status: 'gratis',
+      dados: { ok: true },
+    });
+    expect(o.extrato).toHaveLength(0);
+  });
+
+  it('erro de rede vira falha', async () => {
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: orcamento('0.05'),
+      fetchImpl: () => Promise.reject(new Error('offline')),
+    });
+    expect(await comprar('http://seller/x')).toMatchObject({ status: 'falhou', motivo: 'offline' });
+  });
+});

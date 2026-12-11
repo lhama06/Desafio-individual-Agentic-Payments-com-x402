@@ -14,7 +14,7 @@ determinístico, e usa o resultado para planejar a viagem do usuário.
 
 ```
 seller/    API Express com as rotas pagas da trilha Viagens (x402 v2)
-agent/     agente buyer (próximo passo)
+agent/     carteira KMS, orçamento e cliente x402 do buyer (o agente Bedrock vem a seguir)
 infra/     CDK, deploy manual (próximo passo)
 docs/      especificação e pipeline
 .github/   portões do PR (quality, semgrep, secrets, zizmor, dependency-review, CodeQL)
@@ -46,3 +46,24 @@ curl -i "http://localhost:4021/bilheteria/cotacoes?destino=santos&atracao=passei
 ```
 
 Parâmetros inválidos recebem `400` **antes** do pedido de pagamento, para o comprador nunca pagar por um erro.
+
+## Carteira KMS e primeira compra
+
+A carteira do buyer é uma chave **AWS KMS** `ECC_SECG_P256K1` com uso `SIGN_VERIFY`. A chave privada nunca sai da KMS:
+o buyer envia só o digest EIP-712 do pagamento para assinatura. Antes de assinar, o `Orcamento` valida rede, ativo,
+destinatário (lista permitida) e valor contra o saldo (teto − gastos − reservas). O teto vem da CLI/ambiente, nunca do chat.
+
+```bash
+# 1. Criar a chave (uma vez)
+aws kms create-key --key-spec ECC_SECG_P256K1 --key-usage SIGN_VERIFY --description "x402 buyer"
+aws kms create-alias --alias-name alias/x402-buyer --target-key-id <KeyId>
+
+# 2. Ver o endereço e abastecer com USDC de teste (https://faucet.circle.com/, Base Sepolia)
+cd agent && npm ci
+KMS_KEY_ID=alias/x402-buyer npm run kms:endereco
+
+# 3. Com o seller rodando, fazer a primeira compra (0,01 USDC)
+KMS_KEY_ID=alias/x402-buyer SELLER_URL=http://localhost:4021 TETO_USDC=0.05 npm run primeira-compra
+```
+
+O script imprime o dado comprado e o recibo com o link da transação no explorador da Base Sepolia.

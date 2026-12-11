@@ -50,6 +50,9 @@
             "context": "quality"
           },
           {
+            "context": "quality-agent"
+          },
+          {
             "context": "semgrep"
           },
           {
