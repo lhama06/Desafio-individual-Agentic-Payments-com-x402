@@ -200,5 +200,16 @@ export function createApp(opts: SellerOptions): Express {
     res.json(disponibilidadeHospedagem(p, now(), assetsUrl));
   });
 
+  // Respostas próprias para rota inexistente e erro: nada de página HTML com stack trace
+  // (e o finalhandler do Express quebra no adaptador da Lambda).
+  app.use((_req, res) => {
+    res.status(404).json({ erro: 'rota_nao_encontrada' });
+  });
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- o Express reconhece o tratador de erro pelos 4 parâmetros
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('erro interno', err instanceof Error ? err.message : 'desconhecido');
+    res.status(500).json({ erro: 'erro_interno' });
+  });
+
   return app;
 }

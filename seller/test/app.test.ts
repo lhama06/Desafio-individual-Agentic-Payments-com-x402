@@ -70,6 +70,12 @@ describe('rotas gratuitas', () => {
     expect(body.destinos[0]?.id).toBe('santos');
     expect(body.destinos[0]?.atracoes.map((a) => a.id)).toContain('passeio-de-barco');
   });
+
+  it('rota inexistente devolve 404 em JSON, sem página de erro', async () => {
+    const res = await request(testApp().app).get('/agenda');
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ erro: 'rota_nao_encontrada' });
+  });
 });
 
 describe('rotas pagas sem pagamento: HTTP 402', () => {
