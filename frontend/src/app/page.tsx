@@ -5,9 +5,29 @@ import { Amplify } from 'aws-amplify';
 import { signOut } from 'aws-amplify/auth';
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { I18n, sessionStorage } from 'aws-amplify/utils';
+import { RegrasSenha } from './regras-senha';
 import { useEffect, useState } from 'react';
 import { lerConfig, type AppConfig } from '../lib/config';
 import { Chat } from './chat';
+
+// Mostra as regras da senha nas telas em que o usuário escolhe uma senha nova.
+const componentesLogin = {
+  ForceNewPassword: {
+    FormFields() {
+      return (
+        <>
+          <Authenticator.ForceNewPassword.FormFields />
+          <RegrasSenha />
+        </>
+      );
+    },
+  },
+  ConfirmResetPassword: {
+    Footer() {
+      return <RegrasSenha />;
+    },
+  },
+};
 
 export default function Inicio() {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -58,7 +78,7 @@ export default function Inicio() {
       )}
       {!config && !erro && <p>Carregando…</p>}
       {config && (
-        <Authenticator hideSignUp>
+        <Authenticator hideSignUp components={componentesLogin}>
           {() => (
             <>
               <div className="sair">

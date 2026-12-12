@@ -63,6 +63,20 @@ describe('ViagensStack', () => {
     expect(JSON.stringify(bedrock)).toContain(MODELO);
   });
 
+  it('política de senha do Cognito igual à mostrada no frontend (frontend/src/lib/senha.ts)', () => {
+    t.hasResourceProperties('AWS::Cognito::UserPool', {
+      Policies: {
+        PasswordPolicy: Match.objectLike({
+          MinimumLength: 12,
+          RequireLowercase: true,
+          RequireUppercase: true,
+          RequireNumbers: true,
+          RequireSymbols: true,
+        }),
+      },
+    });
+  });
+
   it('nenhuma política IAM usa curinga em ação ou recurso', () => {
     for (const d of declaracoes(t)) {
       expect([d.Action].flat().every((a) => !a.includes('*'))).toBe(true);
