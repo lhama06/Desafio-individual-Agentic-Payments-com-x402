@@ -15,6 +15,7 @@ determinístico, e usa o resultado para planejar a viagem do usuário.
 ```
 seller/    API Express com as rotas pagas da trilha Viagens (x402 v2)
 agent/     carteira KMS, orçamento e cliente x402 do buyer (o agente Bedrock vem a seguir)
+frontend/  Next.js estático: login Cognito, chat, fichas com fotos, recibo com links BaseScan
 infra/     CDK (Cognito, API, AgentCore, seller, KMS, S3 + CloudFront), deploy manual
 docs/      especificação e pipeline
 .github/   portões do PR (quality, semgrep, secrets, zizmor, dependency-review, CodeQL)
@@ -106,7 +107,17 @@ stack `<prefixo>-viagens` em `us-east-1`:
 - **Seller x402** em Lambda atrás de uma API pública só de leitura (o pagamento é a autorização). Com
   `--gas-kms-key-id`, ele é o próprio facilitador: verifica e liquida pagando o gas com essa chave KMS.
 - **DynamoDB** `<prefixo>-viagens-tarefas`: teto e saldo por tarefa, com reservas por escrita condicional.
-- **Frontend** privado em S3 + CloudFront (modo `full`, quando a pasta `frontend/` existir).
+- **Frontend** em S3 + CloudFront (modo `full`): `deploy.mjs` roda `npm ci` + `npm run build` em `frontend/`,
+  sobe `dist/` e grava `config.json` (API, seller, Cognito) gerado das saídas da stack. Fotos das fichas são
+  ilustrações em `frontend/public/demo/fotos/`.
+
+Usuário de teste (Cognito só por convite):
+
+```powershell
+aws cognito-idp admin-create-user --profile desafio-2 --region us-east-1 --user-pool-id <UserPoolId> --username <seu-email> --user-attributes Name=email,Value=<seu-email> Name=email_verified,Value=true
+```
+
+A senha temporária chega por e-mail e é trocada no primeiro login.
 
 Se a chave da carteira já foi criada pela CLI (primeira compra), passe `--kms-key-id <KeyId>` para a stack reaproveitá-la. Senão, depois do deploy, descubra o endereço da carteira com `KMS_KEY_ID=<CarteiraKmsKeyId> npm run kms:endereco` na
 pasta `agent` e envie USDC de teste pelo faucet da Circle. A CI nunca faz deploy.

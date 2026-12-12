@@ -156,6 +156,7 @@ writeFileSync(
   JSON.stringify(
     {
       apiUrl: saidas.ApiUrl,
+      sellerUrl: saidas.SellerUrl,
       region: saidas.Region,
       userPoolId: saidas.UserPoolId,
       userPoolClientId: saidas.UserPoolClientId,

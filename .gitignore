@@ -13,3 +13,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 build/
+.next/
+.deploy/
+dist/
+*.tsbuildinfo

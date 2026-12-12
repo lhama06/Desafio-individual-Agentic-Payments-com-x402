@@ -69,6 +69,9 @@
           },
           {
             "context": "quality-infra"
+          },
+          {
+            "context": "quality-frontend"
           }
         ]
       }

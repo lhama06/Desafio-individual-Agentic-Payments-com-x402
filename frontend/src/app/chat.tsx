@@ -1,0 +1,162 @@
+'use client';
+
+import { fetchAuthSession } from 'aws-amplify/auth';
+import { useRef, useState } from 'react';
+import type { AppConfig } from '../lib/config';
+import { lerEventos, type Evento } from '../lib/eventos';
+import { montarFichas, type Ficha } from '../lib/fichas';
+import { Fichas } from './fichas';
+import { Recibo } from './recibo';
+
+interface Mensagem {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+type Resposta = Extract<Evento, { type: 'resposta' }>;
+type ReciboEvento = Extract<Evento, { type: 'recibo' }>;
+
+const novaTarefa = () => crypto.randomUUID();
+
+export function Chat({ config }: { config: AppConfig }) {
+  const [tarefaId, setTarefaId] = useState(novaTarefa);
+  const [mensagens, setMensagens] = useState<Mensagem[]>([]);
+  const [texto, setTexto] = useState('');
+  const [status, setStatus] = useState('');
+  const [erro, setErro] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const [teto, setTeto] = useState<Resposta['teto']>();
+  const [fichas, setFichas] = useState<Ficha[]>([]);
+  const [recibo, setRecibo] = useState<ReciboEvento>();
+  const [tetoManual, setTetoManual] = useState('');
+  const fim = useRef<HTMLDivElement>(null);
+
+  function reiniciar() {
+    setTarefaId(novaTarefa());
+    setMensagens([]);
+    setTeto(undefined);
+    setFichas([]);
+    setRecibo(undefined);
+    setErro('');
+  }
+
+  async function enviar() {
+    const pergunta = texto.trim();
+    if (!pergunta || ocupado) return;
+    const historico: Mensagem[] = [...mensagens, { role: 'user', text: pergunta }];
+    setMensagens(historico);
+    setTexto('');
+    setErro('');
+    setOcupado(true);
+    setStatus('Enviando…');
+    try {
+      const token = (await fetchAuthSession()).tokens?.idToken?.toString();
+      if (!token) throw new Error('Sessão expirada. Entre de novo.');
+      const res = await fetch(`${config.apiUrl}/chat`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tarefaId,
+          messages: historico.slice(-40),
+          ...(tetoManual.trim() ? { tetoManualUsdc: tetoManual.trim() } : {}),
+        }),
+      });
+      if (!res.body) throw new Error(`Falha na API (${res.status}).`);
+      for await (const e of lerEventos(res.body)) {
+        if (e.type === 'status') setStatus(e.message);
+        else if (e.type === 'resposta') {
+          setMensagens((m) => [...m, { role: 'assistant', text: e.text }]);
+          if (e.teto) setTeto(e.teto);
+        } else if (e.type === 'dados') {
+          setFichas((f) => [...montarFichas(e.compras, config.sellerUrl), ...f]);
+        } else if (e.type === 'recibo') {
+          setRecibo((r) => ({
+            ...e,
+            lancamentos: [...(r?.lancamentos ?? []), ...e.lancamentos],
+          }));
+        } else setErro(e.message);
+      }
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível concluir.');
+    } finally {
+      setOcupado(false);
+      setStatus('');
+      fim.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }
+
+  return (
+    <section className="chat">
+      <div className="painel">
+        <div className="titulo-painel">
+          <h2>Conversa</h2>
+          <button className="secundario" onClick={reiniciar} disabled={ocupado}>
+            Nova tarefa
+          </button>
+        </div>
+        {mensagens.length === 0 && (
+          <p className="dica">
+            Exemplos: “Dicas para um fim de semana em Santos”, “Quero planejar 3 noites em Santos
+            para 4 pessoas perto da praia do Gonzaga” ou “Estou no Aquário de Santos, o que faço
+            agora?”.
+          </p>
+        )}
+        <ol className="mensagens">
+          {mensagens.map((m, i) => (
+            <li key={i} className={m.role}>
+              {m.text}
+            </li>
+          ))}
+        </ol>
+        {status && <p role="status">{status}</p>}
+        {erro && (
+          <p role="alert" className="erro">
+            {erro}
+          </p>
+        )}
+        <form
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            void enviar();
+          }}
+        >
+          <textarea
+            value={texto}
+            onChange={(ev) => {
+              setTexto(ev.target.value);
+            }}
+            maxLength={4000}
+            rows={3}
+            placeholder="Para onde você quer ir?"
+            disabled={ocupado}
+          />
+          <button type="submit" disabled={ocupado || !texto.trim()}>
+            Enviar
+          </button>
+        </form>
+        <details className="avancado">
+          <summary>Opções avançadas</summary>
+          <label>
+            Teto manual desta tarefa (USDC, de 0 a 0,50; vazio = calculado pelo sistema; 0 desativa
+            compras)
+            <input
+              inputMode="decimal"
+              pattern="0(\.\d{1,6})?"
+              value={tetoManual}
+              onChange={(ev) => {
+                setTetoManual(ev.target.value.replace(',', '.'));
+              }}
+              disabled={ocupado || mensagens.length > 0}
+            />
+          </label>
+          <p className="dica">O teto é fixado na primeira mensagem e vale para a tarefa inteira.</p>
+        </details>
+        <div ref={fim} />
+      </div>
+      <aside className="lateral">
+        <Recibo teto={teto} recibo={recibo} />
+        <Fichas fichas={fichas} />
+      </aside>
+    </section>
+  );
+}

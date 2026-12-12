@@ -158,7 +158,7 @@ function avaliacao(h: HospedagemBase) {
 function fotos(h: HospedagemBase, baseUrl: string, quantas: number) {
   const comodos = ['fachada', 'quarto', 'banheiro', 'cozinha', 'vista'].slice(0, quantas);
   return comodos.map((c) => ({
-    url: `${baseUrl}/demo/fotos/${h.tipo}/${c}-0${(hashSeed(h.id, c) % 3) + 1}.webp`,
+    url: `${baseUrl}/demo/fotos/${h.tipo}/${c}-0${(hashSeed(h.id, c) % 3) + 1}.svg`,
     legenda: `${c.charAt(0).toUpperCase()}${c.slice(1)}`,
     ilustrativa: true,
   }));
