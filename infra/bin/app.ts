@@ -14,11 +14,13 @@ const payTo: unknown = app.node.tryGetContext('payTo');
 if (typeof payTo !== 'string')
   throw new Error('Informe --context payTo=0x... (carteira do seller).');
 const kmsKeyId: unknown = app.node.tryGetContext('kmsKeyId');
+const gasKmsKeyId: unknown = app.node.tryGetContext('gasKmsKeyId');
 
 new ViagensStack(app, `${prefixo}-viagens`, {
   prefixo,
   payTo,
   carteiraKmsKeyId: typeof kmsKeyId === 'string' && kmsKeyId.length > 0 ? kmsKeyId : undefined,
+  gasKmsKeyId: typeof gasKmsKeyId === 'string' && gasKmsKeyId.length > 0 ? gasKmsKeyId : undefined,
   somenteBackend: app.node.tryGetContext('backendOnly') === 'true',
   codigo: {
     seller: resolve(raiz, 'seller/build/lambda'),

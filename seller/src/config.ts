@@ -7,6 +7,9 @@ const schema = z.object({
     .regex(/^[a-z0-9]+:[A-Za-z0-9]+$/)
     .default('eip155:84532'),
   FACILITATOR_URL: z.url().default('https://x402.org/facilitator'),
+  /** Com esta chave KMS o seller vira o próprio facilitador (paga o gas e liquida). */
+  FACILITATOR_KMS_KEY_ID: z.string().min(1).optional(),
+  BASE_SEPOLIA_RPC: z.url().optional(),
   PORT: z.coerce.number().int().positive().default(4021),
   ASSETS_URL: z.string().default(''),
 });

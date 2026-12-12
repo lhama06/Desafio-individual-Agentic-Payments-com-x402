@@ -150,6 +150,26 @@ describe('ViagensStack', () => {
     expect(JSON.stringify(r.toJSON())).toContain('key/1234abcd-12ab-34cd-56ef-1234567890ab');
   });
 
+  it('com chave de gas o seller vira facilitador e só assina com ela', () => {
+    const g = Template.fromStack(
+      new ViagensStack(new App(), 'Gas', {
+        prefixo: 'teste-paulo',
+        payTo: PAY_TO,
+        gasKmsKeyId: 'aaaabbbb-12ab-34cd-56ef-1234567890ab',
+        codigo: codigoFalso(),
+        env: { account: '111111111111', region: 'us-east-1' },
+      }),
+    );
+    g.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: {
+        Variables: Match.objectLike({
+          FACILITATOR_KMS_KEY_ID: 'aaaabbbb-12ab-34cd-56ef-1234567890ab',
+        }),
+      },
+    });
+    expect(JSON.stringify(declaracoes(g))).toContain('key/aaaabbbb-12ab-34cd-56ef-1234567890ab');
+  });
+
   it('recusa carteira inválida', () => {
     expect(
       () =>

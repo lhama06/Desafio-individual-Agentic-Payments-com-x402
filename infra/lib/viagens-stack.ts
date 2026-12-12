@@ -40,6 +40,8 @@ export interface ViagensStackProps extends StackProps {
   somenteBackend?: boolean;
   /** Id de uma chave KMS secp256k1 já criada (ex.: a da primeira compra). Sem ele, a stack cria uma. */
   carteiraKmsKeyId?: string;
+  /** Id da chave KMS da carteira de gas: com ela o seller é o próprio facilitador. */
+  gasKmsKeyId?: string;
   codigo: CodigoDasFuncoes;
 }
 
@@ -99,23 +101,40 @@ export class ViagensStack extends Stack {
           removalPolicy: RemovalPolicy.RETAIN,
         });
 
+    if (props.gasKmsKeyId && !/^[0-9a-f-]{36}$/.test(props.gasKmsKeyId)) {
+      throw new Error('gasKmsKeyId deve ser o id (UUID) da chave KMS.');
+    }
+    const gasKeyArn = props.gasKmsKeyId
+      ? this.formatArn({ service: 'kms', resource: 'key', resourceName: props.gasKmsKeyId })
+      : undefined;
+
     // Seller x402: API pública (o pagamento é a autorização), com limite de requisições.
     const sellerLogs = this.logGroup(`${prefixo}-viagens-seller`);
+    const roleSeller = this.roleLambda('SellerRole', sellerLogs);
+    if (gasKeyArn) {
+      roleSeller.addToPolicy(
+        new iam.PolicyStatement({
+          actions: ['kms:GetPublicKey', 'kms:Sign'],
+          resources: [gasKeyArn],
+        }),
+      );
+    }
     const seller = new lambda.Function(this, 'SellerFunction', {
       functionName: `${prefixo}-viagens-seller`,
       runtime: lambda.Runtime.NODEJS_22_X,
       architecture: lambda.Architecture.ARM_64,
       handler: 'index.handler',
       code: lambda.Code.fromAsset(codigo.seller),
-      role: this.roleLambda('SellerRole', sellerLogs),
+      role: roleSeller,
       logGroup: sellerLogs,
-      timeout: Duration.seconds(20),
+      timeout: Duration.seconds(30),
       memorySize: 256,
       environment: {
         PAY_TO_ADDRESS: payTo,
         X402_NETWORK: REDE,
         FACILITATOR_URL: FACILITADOR,
         ASSETS_URL: props.somenteBackend ? '' : origemFrontend,
+        ...(props.gasKmsKeyId ? { FACILITATOR_KMS_KEY_ID: props.gasKmsKeyId } : {}),
       },
     });
     const sellerApi = new apigateway.RestApi(this, 'SellerApi', {
