@@ -1,4 +1,4 @@
-import { privateKeyToAccount } from 'viem/accounts';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { describe, expect, it } from 'vitest';
 import { criarComprador } from '../src/pagamento/comprador.js';
 import { Orcamento, usdcParaAtomico } from '../src/pagamento/orcamento.js';
@@ -6,9 +6,8 @@ import { Orcamento, usdcParaAtomico } from '../src/pagamento/orcamento.js';
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const SELLER = '0x1111111111111111111111111111111111111111';
 const REDE = 'eip155:84532';
-const account = privateKeyToAccount(
-  '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
-);
+// Chave efêmera gerada a cada execução: nenhuma chave privada fica no repositório.
+const account = privateKeyToAccount(generatePrivateKey());
 
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64');
 

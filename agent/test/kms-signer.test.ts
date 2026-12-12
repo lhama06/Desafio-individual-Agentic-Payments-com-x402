@@ -1,7 +1,7 @@
 import { GetPublicKeyCommand, SignCommand, type KMSClient } from '@aws-sdk/client-kms';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { verifyTypedData } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { describe, expect, it } from 'vitest';
 import {
   addressFromSpki,
@@ -10,7 +10,8 @@ import {
   parseDerSignature,
 } from '../src/wallet/kms-signer.js';
 
-const PRIV = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d' as const;
+// Chave efêmera gerada a cada execução: nenhuma chave privada fica no repositório.
+const PRIV = generatePrivateKey();
 const privBytes = Buffer.from(PRIV.slice(2), 'hex');
 const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
