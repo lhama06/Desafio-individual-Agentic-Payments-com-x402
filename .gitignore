@@ -17,3 +17,4 @@ build/
 .deploy/
 dist/
 *.tsbuildinfo
+frontend/public/config.json

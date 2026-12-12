@@ -2,7 +2,7 @@
 // Uso (na pasta infra):
 //   npm run deploy -- --account 123456789012 --pay-to 0x... [--profile desafio-2] [--prefix paulo-antonio] [--mode full|backend]
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -173,8 +173,10 @@ console.log('Endereço da carteira: na pasta agent, KMS_KEY_ID=<id acima> npm ru
 const bucket = `${prefixo}-viagens-${conta}-${REGIAO}`;
 const site = resolve(frontend, 'dist');
 if (somenteBackend || !existsSync(site)) {
+  // Interface local: o Next serve frontend/public/config.json (fora do Git).
+  if (existsSync(frontend)) copyFileSync(config, resolve(frontend, 'public', 'config.json'));
   console.log(
-    'Backend publicado. Interface local: http://127.0.0.1:4173 (CORS liberado só para ela).',
+    'Backend publicado. Interface local: cd frontend; npm ci; npm run dev e abra http://127.0.0.1:4173 (CORS liberado só para ela).',
   );
   process.exit(0);
 }
