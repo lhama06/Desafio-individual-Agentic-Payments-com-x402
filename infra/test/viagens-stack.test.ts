@@ -84,6 +84,28 @@ describe('ViagensStack', () => {
     });
   });
 
+  it('teto por tarefa no DynamoDB, só com leitura e escrita pontual pelo agente', () => {
+    t.hasResourceProperties('AWS::DynamoDB::GlobalTable', {
+      KeySchema: [
+        { AttributeName: 'userId', KeyType: 'HASH' },
+        { AttributeName: 'tarefaId', KeyType: 'RANGE' },
+      ],
+      TimeToLiveSpecification: { AttributeName: 'expiraEm', Enabled: true },
+    });
+    const dynamo = declaracoes(t).filter((d) =>
+      [d.Action].flat().some((a) => a.startsWith('dynamodb:')),
+    );
+    expect(dynamo).toHaveLength(1);
+    expect([dynamo[0]?.Action].flat().sort()).toEqual([
+      'dynamodb:GetItem',
+      'dynamodb:PutItem',
+      'dynamodb:UpdateItem',
+    ]);
+    t.hasResourceProperties('AWS::BedrockAgentCore::Runtime', {
+      EnvironmentVariables: Match.objectLike({ TAREFAS_TABLE: Match.anyValue() }),
+    });
+  });
+
   it('Lambdas em Node.js 22 ARM64 e seller apontando para a Base Sepolia', () => {
     const funcoes = Object.values(
       t.findResources('AWS::Lambda::Function') as Record<string, Recurso>,

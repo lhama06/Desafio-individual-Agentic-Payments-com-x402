@@ -6,8 +6,9 @@ import type {
   Tool,
 } from '@aws-sdk/client-bedrock-runtime';
 import { z } from 'zod';
-import type { ResultadoCompra } from '../pagamento/comprador.js';
+import type { RegistroDeGasto, ResultadoCompra } from '../pagamento/comprador.js';
 import type { Orcamento } from '../pagamento/orcamento.js';
+import type { ChaveTarefa, RegistroTarefas } from '../pagamento/registro-tarefas.js';
 import { atomicoParaUsdc, type Lancamento } from '../pagamento/orcamento.js';
 import {
   calcularTeto,
@@ -91,9 +92,15 @@ export interface TarefaDeps {
   modelId: string;
   sellerUrl: string;
   /** Cria o comprador x402 ligado ao orçamento da tarefa. */
-  criarComprador: (orcamento: Orcamento) => (url: string) => Promise<ResultadoCompra>;
+  criarComprador: (
+    orcamento: Orcamento,
+    registro?: RegistroDeGasto,
+  ) => (url: string) => Promise<ResultadoCompra>;
   /** Monta o orçamento (rede, ativo, recebedores vêm da configuração do backend). */
-  criarOrcamento: (teto: bigint) => Orcamento;
+  criarOrcamento: (teto: bigint, gastoAnterior?: bigint) => Orcamento;
+  /** Registro persistente do teto (DynamoDB). Com ele, o teto vale para a tarefa inteira. */
+  registro?: RegistroTarefas;
+  tarefa?: ChaveTarefa;
   /** Teto manual de Opções avançadas/CLI. Ausente = calculado pela complexidade. */
   tetoManual?: bigint;
   fetchImpl?: typeof fetch;
@@ -123,23 +130,54 @@ export async function executarTarefa(
   let orcamento: Orcamento | undefined;
   let comprar: ((url: string) => Promise<ResultadoCompra>) | undefined;
 
+  const persistente =
+    deps.registro && deps.tarefa ? { r: deps.registro, c: deps.tarefa } : undefined;
+
+  function abrirOrcamento(calculo: CalculoTeto, disponivel: bigint) {
+    teto = calculo;
+    orcamento = deps.criarOrcamento(calculo.teto, calculo.teto - disponivel);
+    comprar = deps.criarComprador(orcamento, persistente?.r.gasto(persistente.c));
+  }
+
+  // Mensagem seguinte da mesma tarefa: reaproveita pedido, teto e saldo gravados.
+  if (persistente) {
+    const estado = await persistente.r.ler(persistente.c);
+    if (estado) {
+      pedido = estado.pedido;
+      abrirOrcamento(estado.teto, estado.disponivel);
+    }
+  }
+
   const gratis = async (rota: string): Promise<ToolResult> =>
     (await (await fetchImpl(`${deps.sellerUrl}${rota}`)).json()) as ToolResult;
 
   async function executar(nome: string, input: unknown): Promise<ToolResult> {
     switch (nome) {
       case 'registrar_pedido': {
-        if (pedido) return { erro: 'O pedido já foi registrado; o teto desta tarefa é fixo.' };
+        if (pedido && orcamento) {
+          return {
+            erro: 'O pedido desta tarefa já foi registrado; o teto é fixo.',
+            modo: pedido.modo,
+            saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
+          };
+        }
         const parsed = pedidoSchema.safeParse(input);
         if (!parsed.success) return { erro: 'pedido inválido', detalhes: parsed.error.issues };
-        pedido = parsed.data;
-        teto = calcularTeto(pedido, deps.tetoManual);
-        orcamento = deps.criarOrcamento(teto.teto);
-        comprar = deps.criarComprador(orcamento);
+        const calculo = calcularTeto(parsed.data, deps.tetoManual);
+        if (persistente) {
+          // Escrita condicional: se outra mensagem fixou antes, vale o que já estava gravado.
+          const estado = await persistente.r.fixar(persistente.c, parsed.data, calculo);
+          pedido = estado.pedido;
+          abrirOrcamento(estado.teto, estado.disponivel);
+        } else {
+          pedido = parsed.data;
+          abrirOrcamento(calculo, calculo.teto);
+        }
+        const fixado = teto ?? calculo;
         return {
           ok: true,
-          teto_usdc: atomicoParaUsdc(teto.teto),
-          origem_do_teto: teto.origem,
+          teto_usdc: atomicoParaUsdc(fixado.teto),
+          origem_do_teto: fixado.origem,
           rotas_permitidas: ROTAS_POR_MODO[pedido.modo],
         };
       }

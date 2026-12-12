@@ -10,6 +10,7 @@ import { CfnRuntime } from 'aws-cdk-lib/aws-bedrockagentcore';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
@@ -157,6 +158,16 @@ export class ViagensStack extends Stack {
     sellerApi.root.addResource('{proxy+}').addMethod('GET', integracaoSeller);
     const sellerUrl = `https://${sellerApi.restApiId}.execute-api.${this.region}.${this.urlSuffix}/v1`;
 
+    // Teto por tarefa: saldo atravessa mensagens; reservas são escritas condicionais.
+    const tarefas = new dynamodb.TableV2(this, 'TarefasTable', {
+      tableName: `${prefixo}-viagens-tarefas`,
+      partitionKey: { name: 'userId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'tarefaId', type: dynamodb.AttributeType.STRING },
+      billing: dynamodb.Billing.onDemand(),
+      timeToLiveAttribute: 'expiraEm',
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
     // Agente no AgentCore Runtime (ZIP NODE_22, sem Docker/ECR).
     const nomeRuntime = `${prefixo.replaceAll('-', '_')}_viagens`;
     const codigoRuntime = new Asset(this, 'AgentCode', { path: codigo.runtime });
@@ -185,6 +196,12 @@ export class ViagensStack extends Stack {
       new iam.PolicyStatement({
         actions: ['kms:GetPublicKey', 'kms:Sign'],
         resources: [carteira.keyArn],
+      }),
+    );
+    roleAgente.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        resources: [tarefas.tableArn],
       }),
     );
     roleAgente.addToPolicy(
@@ -224,6 +241,7 @@ export class ViagensStack extends Stack {
         KMS_KEY_ID: carteira.keyId,
         SELLER_URL: sellerUrl,
         SELLER_PAY_TO: payTo,
+        TAREFAS_TABLE: tarefas.tableName,
       },
     });
     runtime.node.addDependency(roleAgente);

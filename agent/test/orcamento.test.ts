@@ -3,6 +3,7 @@ import {
   atomicoParaUsdc,
   LIMITE_ABSOLUTO,
   Orcamento,
+  rotaDoRecurso,
   usdcParaAtomico,
   type Exigencia,
 } from '../src/pagamento/orcamento.js';
@@ -91,4 +92,49 @@ describe('Orcamento', () => {
       () => new Orcamento({ teto: -1n, rede: REDE, ativo: USDC, recebedores: [SELLER] }),
     ).toThrow(/negativo/);
   });
+
+  it('confere o valor com o preço anunciado da rota', () => {
+    const o = new Orcamento({
+      teto: 500_000n,
+      rede: REDE,
+      ativo: USDC,
+      recebedores: [SELLER],
+      precos: { '/agenda/cotacoes': 10_000n },
+    });
+    expect(o.reservar('https://api/v1/agenda/cotacoes?x=1', exigencia('0.01')).ok).toBe(true);
+    const caro = o.reservar('https://api/v1/agenda/cotacoes', exigencia('0.02'));
+    expect(caro.ok).toBe(false);
+    expect(caro.ok ? '' : caro.motivo).toContain('preço anunciado');
+    expect(o.reservar('/outra', exigencia('0.01'))).toMatchObject({
+      ok: false,
+      motivo: 'rota sem preço anunciado',
+    });
+  });
+
+  it('desconta o gasto anterior da tarefa e o valor indeterminado', () => {
+    const o = new Orcamento({
+      teto: 50_000n,
+      rede: REDE,
+      ativo: USDC,
+      recebedores: [SELLER],
+      gastoAnterior: 30_000n,
+    });
+    expect(o.disponivel).toBe(20_000n);
+    const d = o.reservar('/x', exigencia('0.01'));
+    if (d.ok) o.marcarIndeterminado(d.reservaId, 'rede');
+    expect(o.indeterminado).toBe(10_000n);
+    expect(o.disponivel).toBe(10_000n);
+    expect(() => novoComAnterior(-1n)).toThrow('negativo');
+  });
+
+  it('extrai a rota da URL', () => {
+    expect(rotaDoRecurso('https://x.execute-api.com/v1/hospedagem/catalogo?a=1')).toBe(
+      '/hospedagem/catalogo',
+    );
+    expect(rotaDoRecurso('/agenda?x')).toBe('/agenda');
+  });
 });
+
+function novoComAnterior(gastoAnterior: bigint) {
+  return new Orcamento({ teto: 1n, rede: REDE, ativo: USDC, recebedores: [SELLER], gastoAnterior });
+}

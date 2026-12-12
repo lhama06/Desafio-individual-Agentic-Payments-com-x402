@@ -18,6 +18,8 @@ const MAX_BODY = 350_000;
 
 export const invocacaoSchema = z.object({
   userId: z.string().trim().min(1),
+  /** Identifica a tarefa (conversa): o teto e o saldo valem para todas as mensagens dela. */
+  tarefaId: z.uuid().optional(),
   messages: z.array(z.custom<Message>((m) => typeof m === 'object' && m !== null)).min(1),
   tetoManualUsdc: z
     .string()
@@ -49,7 +51,7 @@ export type Evento =
   | { type: 'error'; code: string; message: string };
 
 /** Dependências fixas do runtime (Bedrock, KMS, seller) sem o teto, que vem por invocação. */
-export type RuntimeDeps = Omit<TarefaDeps, 'tetoManual'>;
+export type RuntimeDeps = Omit<TarefaDeps, 'tetoManual' | 'tarefa'>;
 
 export async function processarInvocacao(
   body: unknown,
@@ -60,7 +62,10 @@ export async function processarInvocacao(
   emit({ type: 'status', message: 'Preparando resposta…' });
   const r = await executarTarefa(input.messages, {
     ...deps,
-    ...(input.tetoManualUsdc ? { tetoManual: usdcParaAtomico(input.tetoManualUsdc) } : {}),
+    ...(input.tetoManualUsdc !== undefined
+      ? { tetoManual: usdcParaAtomico(input.tetoManualUsdc) }
+      : {}),
+    ...(input.tarefaId ? { tarefa: { userId: input.userId, tarefaId: input.tarefaId } } : {}),
   });
   emit({
     type: 'resposta',

@@ -2,7 +2,8 @@ import type { ConverseCommandOutput, Message } from '@aws-sdk/client-bedrock-run
 import { describe, expect, it } from 'vitest';
 import { calcularTeto, type Pedido } from '../src/agente/pedido.js';
 import { executarTarefa, FERRAMENTAS, type TarefaDeps } from '../src/agente/tarefa.js';
-import type { ResultadoCompra } from '../src/pagamento/comprador.js';
+import type { RegistroDeGasto, ResultadoCompra } from '../src/pagamento/comprador.js';
+import { criarRegistroEmMemoria } from '../src/pagamento/registro-tarefas.js';
 import { Orcamento, usdcParaAtomico } from '../src/pagamento/orcamento.js';
 
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -55,20 +56,25 @@ function modelo(passos: Passo[]) {
 
 /** Comprador falso que respeita o orçamento real (reserva → confirma) sem rede nem assinatura. */
 function compradorFalso(assinaturas: string[]) {
-  return (orcamento: Orcamento) =>
-    (url: string): Promise<ResultadoCompra> => {
+  return (orcamento: Orcamento, registro?: RegistroDeGasto) =>
+    async (url: string): Promise<ResultadoCompra> => {
       const rota = new URL(url).pathname;
       const amount = PRECOS[rota] ?? '0';
       const d = orcamento.reservar(url, { network: REDE, asset: USDC, payTo: SELLER, amount });
-      if (!d.ok) return Promise.resolve({ status: 'bloqueado', motivo: d.motivo });
+      if (!d.ok) return { status: 'bloqueado', motivo: d.motivo };
+      if (registro && !(await registro.reservar(BigInt(amount)))) {
+        orcamento.liberar(d.reservaId, 'registro');
+        return { status: 'bloqueado', motivo: 'teto da tarefa já usado' };
+      }
       assinaturas.push(rota);
       orcamento.confirmar(d.reservaId, `0xtx${assinaturas.length}`);
-      return Promise.resolve({
+      await registro?.concluir(BigInt(amount), 'confirmado', { recurso: url, transacao: '0x' });
+      return {
         status: 'pago',
         dados: { rota },
         valor: BigInt(amount),
         transacao: '0x',
-      });
+      };
     };
 }
 
@@ -79,8 +85,14 @@ function deps(converse: TarefaDeps['converse'], extra: Partial<TarefaDeps> = {})
     modelId: 'modelo-teste',
     sellerUrl: 'http://seller',
     criarComprador: compradorFalso(assinaturas),
-    criarOrcamento: (teto) =>
-      new Orcamento({ teto, rede: REDE, ativo: USDC, recebedores: [SELLER] }),
+    criarOrcamento: (teto, gastoAnterior) =>
+      new Orcamento({
+        teto,
+        rede: REDE,
+        ativo: USDC,
+        recebedores: [SELLER],
+        ...(gastoAnterior ? { gastoAnterior } : {}),
+      }),
     fetchImpl: (input: string | URL | Request) =>
       Promise.resolve(
         Response.json({ gratis: input instanceof Request ? input.url : input.toString() }),
@@ -245,7 +257,7 @@ describe('executarTarefa', () => {
     expect(r.pedido?.modo).toBe('guia_local');
     const resultados = JSON.stringify(m.vistos);
     expect(resultados).toContain('Registre o pedido antes');
-    expect(resultados).toContain('teto desta tarefa é fixo');
+    expect(resultados).toContain('o teto é fixo');
     expect(resultados).toContain('ferramenta desconhecida');
   });
 
@@ -263,5 +275,32 @@ describe('executarTarefa', () => {
       'listar_destinos',
       'comprar_consulta',
     ]);
+  });
+
+  it('o teto vale para a tarefa inteira: a mensagem seguinte não ganha teto novo', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't1' };
+    const primeira = modelo([
+      { tool: 'registrar_pedido', input: guiaLocal },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { texto: 'ok' },
+    ]);
+    const a = deps(primeira.converse, { registro, tarefa });
+    await executarTarefa(user('estou no aquário'), a.d);
+    expect(a.assinaturas).toHaveLength(1);
+
+    // Segunda mensagem tenta registrar de novo e comprar mais duas bilheterias (0,03 cada).
+    const segunda = modelo([
+      { tool: 'registrar_pedido', input: { ...guiaLocal, modo: 'planejar' } },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { texto: 'fim' },
+    ]);
+    const b = deps(segunda.converse, { registro, tarefa });
+    const r = await executarTarefa(user('e amanhã?'), b.d);
+    expect(r.pedido?.modo).toBe('guia_local');
+    expect(b.assinaturas).toHaveLength(1);
+    expect(JSON.stringify(segunda.vistos)).toContain('o teto é fixo');
+    expect(registro.itens.get('u1#t1')?.disponivel).toBe(10_000n);
   });
 });

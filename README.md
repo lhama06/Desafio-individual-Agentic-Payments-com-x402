@@ -91,7 +91,8 @@ Um comando, na pasta `infra`, com o perfil SSO já autenticado (`aws sso login -
 
 ```powershell
 npm ci
-npm run deploy -- --account CONTA_DE_12_DIGITOS --pay-to 0xCARTEIRA_DO_SELLER --profile desafio-2 --mode backend
+npm run deploy -- --account CONTA_DE_12_DIGITOS --pay-to 0xCARTEIRA_DO_SELLER --profile desafio-2 --mode backend `
+  --kms-key-id ID_DA_CHAVE_DO_BUYER --gas-kms-key-id ID_DA_CHAVE_DE_GAS
 ```
 
 O script confere que a sessão é SSO na conta informada antes de criar qualquer coisa, compila seller e agente,
@@ -102,11 +103,33 @@ stack `<prefixo>-viagens` em `us-east-1`:
 - **Lambda de chat** (Node.js 22 ARM64): valida o token e o teto manual (≤ 0,50 USDC) e repassa ao runtime.
 - **AgentCore Runtime** em ZIP NODE_22 com Haiku 4.5. Só pode assinar com a própria chave KMS.
 - **Carteira do agente**: chave KMS `ECC_SECG_P256K1`, mantida se a stack for destruída.
-- **Seller x402** em Lambda atrás de uma API pública só de leitura (o pagamento é a autorização).
+- **Seller x402** em Lambda atrás de uma API pública só de leitura (o pagamento é a autorização). Com
+  `--gas-kms-key-id`, ele é o próprio facilitador: verifica e liquida pagando o gas com essa chave KMS.
+- **DynamoDB** `<prefixo>-viagens-tarefas`: teto e saldo por tarefa, com reservas por escrita condicional.
 - **Frontend** privado em S3 + CloudFront (modo `full`, quando a pasta `frontend/` existir).
 
 Se a chave da carteira já foi criada pela CLI (primeira compra), passe `--kms-key-id <KeyId>` para a stack reaproveitá-la. Senão, depois do deploy, descubra o endereço da carteira com `KMS_KEY_ID=<CarteiraKmsKeyId> npm run kms:endereco` na
 pasta `agent` e envie USDC de teste pelo faucet da Circle. A CI nunca faz deploy.
+
+## Evidências
+
+### Primeira compra x402 real (12/12/2026)
+
+| Item | Valor |
+| --- | --- |
+| Rota comprada | `GET /agenda/cotacoes` (Santos, passeio de escuna, 3 dias) |
+| Preço | 0,01 USDC (10000 unidades atômicas), igual ao anunciado em `/ofertas` |
+| Rede | Base Sepolia (`eip155:84532`) |
+| Buyer (carteira KMS `ECC_SECG_P256K1`) | `0x160eBfa8E0c1DC171668B74516b1598748AEEAAA` |
+| Seller (recebedor) | `0x6408E204426F0A6512c2eDABe894D1428477c764` |
+| Liquidação | facilitador próprio do seller, gas pago por carteira KMS `0xa216ed93D8e1fEd2143cEF01c3d63aAED8984AA6` |
+| Transação | [`0x978c50e7…5ec71701`](https://sepolia.basescan.org/tx/0x978c50e792b35ebfc5d4b0feda93f10af09ca3feddcc1212974f2b505ec71701) |
+| Recibo | `#1 confirmado 0.01 USDC` · gasto 0,01 · disponível 0,04 de um teto de 0,05 |
+
+Antes dela, o facilitador público `x402.org` e o PayAI aprovaram a verificação mas falharam ao enviar a transação
+(`gas required exceeds allowance`, [x402-foundation/x402#4589](https://github.com/x402-foundation/x402/issues/4589); e
+`stale_pending_nonce`). O diagnóstico só de leitura (`npm run diagnostico` em `agent/`) confirmou assinatura, domínio
+EIP-712 do USDC (`USDC`/`2`) e saldo corretos, e a solução foi o seller liquidar com a própria carteira de gas.
 
 ## Alinhamento com o projeto de referência
 

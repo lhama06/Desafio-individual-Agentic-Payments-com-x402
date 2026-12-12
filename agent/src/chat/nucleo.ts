@@ -11,6 +11,8 @@ export const MAX_CORPO = 64_000;
 export const MAX_RESPOSTA = 350_000;
 
 export const corpoChatSchema = z.object({
+  /** Gerado pela interface ao começar uma tarefa; o teto vale para todas as mensagens dela. */
+  tarefaId: z.uuid(),
   messages: z
     .array(
       z.object({
@@ -21,12 +23,15 @@ export const corpoChatSchema = z.object({
     .min(1)
     .max(40)
     .refine((m) => m.at(-1)?.role === 'user', { error: 'A última mensagem deve ser do usuário.' }),
-  /** Opções avançadas: teto manual escolhido na interface, nunca no texto do chat. */
+  /**
+   * Opções avançadas: teto manual escolhido na interface, nunca no texto do chat.
+   * "0" desativa as compras pagas (enunciado).
+   */
   tetoManualUsdc: z
     .string()
     .regex(/^0(\.\d{1,6})?$/)
-    .refine((v) => usdcParaAtomico(v) > 0n && usdcParaAtomico(v) <= LIMITE_ABSOLUTO, {
-      error: 'O teto manual deve ficar entre 0,000001 e 0,50 USDC.',
+    .refine((v) => usdcParaAtomico(v) <= LIMITE_ABSOLUTO, {
+      error: 'O teto manual deve ficar entre 0 e 0,50 USDC.',
     })
     .optional(),
 });
@@ -64,8 +69,9 @@ export function montarInvocacao(userId: string, corpo: CorpoChat) {
   }));
   return {
     userId,
+    tarefaId: corpo.tarefaId,
     messages,
-    ...(corpo.tetoManualUsdc ? { tetoManualUsdc: corpo.tetoManualUsdc } : {}),
+    ...(corpo.tetoManualUsdc !== undefined ? { tetoManualUsdc: corpo.tetoManualUsdc } : {}),
   };
 }
 

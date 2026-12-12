@@ -22,7 +22,9 @@
   "dependencies": {
     "@aws-sdk/client-bedrock-agentcore": "3.1189.0",
     "@aws-sdk/client-bedrock-runtime": "3.1189.0",
+    "@aws-sdk/client-dynamodb": "3.1189.0",
     "@aws-sdk/client-kms": "3.1189.0",
+    "@aws-sdk/lib-dynamodb": "3.1189.0",
     "@x402/core": "2.34.0",
     "@x402/evm": "2.34.0",
     "@x402/fetch": "2.34.0",

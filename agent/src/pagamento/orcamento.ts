@@ -26,7 +26,12 @@ export interface Exigencia {
   amount: string;
 }
 
-export type StatusLancamento = 'reservado' | 'confirmado' | 'liberado' | 'bloqueado';
+/**
+ * `indeterminado`: o pagamento foi assinado e enviado, mas a resposta se perdeu (erro de rede).
+ * Continua contando contra o teto até ser reconciliado pela transação: nunca se repete o pagamento.
+ */
+export type StatusLancamento =
+  'reservado' | 'confirmado' | 'liberado' | 'bloqueado' | 'indeterminado';
 
 export interface Lancamento {
   id: number;
@@ -44,7 +49,20 @@ export interface OrcamentoConfig {
   ativo: string;
   /** Recebedores permitidos (endereços dos sellers conhecidos). */
   recebedores: string[];
+  /** Já usado nesta tarefa em mensagens anteriores (confirmado ou indeterminado), vindo do registro. */
+  gastoAnterior?: bigint;
+  /** Preço anunciado por rota (unidades atômicas). Se existir, a exigência do 402 precisa bater. */
+  precos?: Readonly<Record<string, bigint>>;
   agora?: () => Date;
+}
+
+/** Caminho da rota a partir da URL do recurso (sem query). */
+export function rotaDoRecurso(recurso: string): string {
+  try {
+    return new URL(recurso).pathname.replace(/^\/v1(?=\/)/, '');
+  } catch {
+    return recurso.split('?')[0] ?? recurso;
+  }
 }
 
 export type Decisao = { ok: true; reservaId: number } | { ok: false; motivo: string };
@@ -61,6 +79,7 @@ export class Orcamento {
         `O teto passa do limite absoluto de ${atomicoParaUsdc(LIMITE_ABSOLUTO)} USDC`,
       );
     }
+    if ((cfg.gastoAnterior ?? 0n) < 0n) throw new Error('O gasto anterior não pode ser negativo');
     this.teto = cfg.teto;
     this.cfg = cfg;
   }
@@ -77,9 +96,15 @@ export class Orcamento {
     return this.soma('reservado');
   }
 
-  /** Saldo disponível = teto − gastos confirmados − reservas pendentes. */
+  get indeterminado(): bigint {
+    return this.soma('indeterminado');
+  }
+
+  /** Saldo = teto − usado antes − confirmados − reservas − indeterminados (nunca negativo). */
   get disponivel(): bigint {
-    return this.teto - this.gasto - this.reservado;
+    const resto =
+      this.teto - (this.cfg.gastoAnterior ?? 0n) - this.gasto - this.reservado - this.indeterminado;
+    return resto > 0n ? resto : 0n;
   }
 
   get extrato(): readonly Lancamento[] {
@@ -120,6 +145,15 @@ export class Orcamento {
     if (!recebedores.includes(e.payTo.toLowerCase())) {
       return bloquear(`destinatário fora da lista permitida: ${e.payTo}`);
     }
+    if (this.cfg.precos) {
+      const esperado = this.cfg.precos[rotaDoRecurso(recurso)];
+      if (esperado === undefined) return bloquear('rota sem preço anunciado');
+      if (valor !== esperado) {
+        return bloquear(
+          `valor ${atomicoParaUsdc(valor)} diferente do preço anunciado ${atomicoParaUsdc(esperado)} USDC`,
+        );
+      }
+    }
     if (valor > this.disponivel) {
       return bloquear(
         `saldo insuficiente: custa ${atomicoParaUsdc(valor)}, disponível ${atomicoParaUsdc(this.disponivel)} USDC`,
@@ -137,6 +171,13 @@ export class Orcamento {
   liberar(reservaId: number, motivo: string): void {
     const l = this.pendente(reservaId);
     l.status = 'liberado';
+    l.motivo = motivo;
+  }
+
+  /** Resposta perdida depois do envio: mantém o valor contado até a reconciliação. */
+  marcarIndeterminado(reservaId: number, motivo: string): void {
+    const l = this.pendente(reservaId);
+    l.status = 'indeterminado';
     l.motivo = motivo;
   }
 

@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import type { CalculoTeto } from '../src/agente/pedido.js';
+import { criarRegistroDynamo, criarRegistroEmMemoria } from '../src/pagamento/registro-tarefas.js';
+
+const chave = { userId: 'u1', tarefaId: 't1' };
+const pedido = { modo: 'dicas', destino: 'santos', pessoas: 2 } as never;
+const teto: CalculoTeto = {
+  teto: 50_000n,
+  itens: [{ item: 'base', valor: 50_000n }],
+  origem: 'calculado',
+};
+
+function falhaCondicional() {
+  return Object.assign(new Error('condição'), { name: 'ConditionalCheckFailedException' });
+}
+
+/** DynamoDB falso: grava os comandos e responde conforme o roteiro. */
+function docFalso(respostas: ((cmd: { input: Record<string, unknown> }) => unknown)[]) {
+  const comandos: { nome: string; input: Record<string, unknown> }[] = [];
+  let i = 0;
+  return {
+    comandos,
+    send: (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
+      comandos.push({ nome: cmd.constructor.name, input: cmd.input });
+      const r = respostas[i++];
+      try {
+        return Promise.resolve(r ? r(cmd) : {});
+      } catch (e) {
+        return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  };
+}
+
+const item = {
+  pedido,
+  teto: 50_000,
+  tetoOrigem: 'calculado',
+  tetoItens: [{ item: 'base', valor: 50_000 }],
+  disponivel: 20_000,
+};
+
+describe('registro de tarefas no DynamoDB', () => {
+  it('fixa o teto com escrita condicional e devolve o estado', async () => {
+    const doc = docFalso([() => ({})]);
+    const r = criarRegistroDynamo('tabela', doc, () => new Date(0));
+    const estado = await r.fixar(chave, pedido, teto);
+    expect(estado.disponivel).toBe(50_000n);
+    expect(doc.comandos[0]?.nome).toBe('PutCommand');
+    expect(doc.comandos[0]?.input.ConditionExpression).toBe('attribute_not_exists(userId)');
+  });
+
+  it('se a tarefa já existe, vale o teto gravado', async () => {
+    const doc = docFalso([
+      () => {
+        throw falhaCondicional();
+      },
+      () => ({ Item: item }),
+    ]);
+    const estado = await criarRegistroDynamo('tabela', doc).fixar(chave, pedido, teto);
+    expect(estado.disponivel).toBe(20_000n);
+    expect(estado.teto.teto).toBe(50_000n);
+  });
+
+  it('propaga erros que não são de condição', async () => {
+    const doc = docFalso([
+      () => {
+        throw new Error('rede');
+      },
+    ]);
+    await expect(criarRegistroDynamo('t', doc as never).fixar(chave, pedido, teto)).rejects.toThrow(
+      'rede',
+    );
+  });
+
+  it('lê a tarefa ou devolve vazio', async () => {
+    const doc = docFalso([() => ({ Item: item }), () => ({})]);
+    const r = criarRegistroDynamo('t', doc);
+    expect((await r.ler(chave))?.disponivel).toBe(20_000n);
+    expect(await r.ler(chave)).toBeUndefined();
+  });
+
+  it('reserva só se couber no saldo; recusa quando a condição falha', async () => {
+    const doc = docFalso([
+      () => ({}),
+      () => {
+        throw falhaCondicional();
+      },
+      () => {
+        throw new Error('outro');
+      },
+    ]);
+    const g = criarRegistroDynamo('t', doc).gasto(chave);
+    expect(await g.reservar(10_000n)).toBe(true);
+    expect(doc.comandos[0]?.input.ConditionExpression).toContain('disponivel >= :v');
+    expect(await g.reservar(10_000n)).toBe(false);
+    await expect(g.reservar(1n)).rejects.toThrow('outro');
+  });
+
+  it('concluir move o valor reservado e grava o lançamento', async () => {
+    const doc = docFalso([() => ({}), () => ({}), () => ({})]);
+    const g = criarRegistroDynamo('t', doc, () => new Date(0)).gasto(chave);
+    await g.concluir(10_000n, 'confirmado', { recurso: '/a', transacao: '0x1' });
+    await g.concluir(10_000n, 'liberado', { recurso: '/a', motivo: 'x' });
+    await g.concluir(10_000n, 'indeterminado', { recurso: '/a', motivo: 'rede' });
+    const exprs = doc.comandos.map((c) => String(c.input.UpdateExpression));
+    expect(exprs[0]).toContain('usado = usado + :v');
+    expect(exprs[1]).toContain('disponivel = disponivel + :v');
+    expect(exprs[2]).toContain('indeterminado = indeterminado + :v');
+  });
+});
+
+describe('registro em memória', () => {
+  it('mesmas regras: teto fixo, saldo atravessa chamadas', async () => {
+    const r = criarRegistroEmMemoria();
+    await r.fixar(chave, pedido, teto);
+    await r.fixar(chave, pedido, { ...teto, teto: 1n });
+    const g = r.gasto(chave);
+    expect(await g.reservar(40_000n)).toBe(true);
+    expect(await g.reservar(20_000n)).toBe(false);
+    await g.concluir(40_000n, 'liberado', { recurso: '/a' });
+    expect((await r.ler(chave))?.disponivel).toBe(50_000n);
+    expect(await r.gasto({ userId: 'x', tarefaId: 'y' }).reservar(1n)).toBe(false);
+  });
+});

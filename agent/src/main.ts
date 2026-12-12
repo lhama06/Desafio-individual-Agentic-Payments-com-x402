@@ -1,11 +1,12 @@
 /**
  * Ponto de entrada do AgentCore Runtime (empacotado em ZIP pelo esbuild, como na referência).
- * Variáveis: MODEL_ID, KMS_KEY_ID, SELLER_URL, SELLER_PAY_TO.
+ * Variáveis: MODEL_ID, KMS_KEY_ID, SELLER_URL, SELLER_PAY_TO, TAREFAS_TABLE.
  */
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 import { KMSClient } from '@aws-sdk/client-kms';
 import { criarComprador } from './pagamento/comprador.js';
-import { Orcamento } from './pagamento/orcamento.js';
+import { Orcamento, usdcParaAtomico } from './pagamento/orcamento.js';
+import { criarRegistroDynamo } from './pagamento/registro-tarefas.js';
 import { criarServidor, type RuntimeDeps } from './runtime.js';
 import { createKmsSigner } from './wallet/kms-signer.js';
 
@@ -27,6 +28,15 @@ function deps(): Promise<RuntimeDeps> {
     const bedrock = new BedrockRuntimeClient({ maxAttempts: 2 });
     const signer = await createKmsSigner(new KMSClient({}), env('KMS_KEY_ID'));
     const payTo = env('SELLER_PAY_TO');
+    const sellerUrl = env('SELLER_URL');
+    // Preço anunciado por rota: a exigência de cada 402 tem de bater com ele (guia, seção 1.10).
+    const ofertas = (await (await fetch(`${sellerUrl}/ofertas`)).json()) as {
+      ofertas: { rota: string; preco_usdc: string }[];
+    };
+    const precos = Object.fromEntries(
+      ofertas.ofertas.map((o) => [o.rota.replace(/^GET /, ''), usdcParaAtomico(o.preco_usdc)]),
+    );
+    const tabela = process.env.TAREFAS_TABLE;
     return {
       converse: (input) =>
         bedrock.send(
@@ -36,10 +46,19 @@ function deps(): Promise<RuntimeDeps> {
           },
         ),
       modelId: process.env.MODEL_ID ?? MODELO_PADRAO,
-      sellerUrl: env('SELLER_URL'),
-      criarOrcamento: (teto) =>
-        new Orcamento({ teto, rede: REDE, ativo: USDC_BASE_SEPOLIA, recebedores: [payTo] }),
-      criarComprador: (orcamento) => criarComprador({ signer, rede: REDE, orcamento }),
+      sellerUrl,
+      criarOrcamento: (teto, gastoAnterior) =>
+        new Orcamento({
+          teto,
+          rede: REDE,
+          ativo: USDC_BASE_SEPOLIA,
+          recebedores: [payTo],
+          precos,
+          ...(gastoAnterior ? { gastoAnterior } : {}),
+        }),
+      criarComprador: (orcamento, registro) =>
+        criarComprador({ signer, rede: REDE, orcamento, ...(registro ? { registro } : {}) }),
+      ...(tabela ? { registro: criarRegistroDynamo(tabela) } : {}),
     };
   })();
   return cache;

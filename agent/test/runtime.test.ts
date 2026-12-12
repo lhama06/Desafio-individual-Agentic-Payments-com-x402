@@ -7,6 +7,7 @@ import {
   type RuntimeDeps,
 } from '../src/runtime.js';
 import { Orcamento } from '../src/pagamento/orcamento.js';
+import { criarRegistroEmMemoria } from '../src/pagamento/registro-tarefas.js';
 
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 const SELLER = '0x1111111111111111111111111111111111111111';
@@ -91,6 +92,15 @@ describe('processarInvocacao', () => {
     const eventos: Evento[] = [];
     await processarInvocacao(corpo({ tetoManualUsdc: '0' }), deps(), (e) => eventos.push(e));
     expect(eventos[2]).toMatchObject({ gastoUsdc: '0.00', lancamentos: [{ status: 'bloqueado' }] });
+  });
+
+  it('com tarefaId, o teto da tarefa fica gravado no registro do usuário', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefaId = '8f14e45f-ceea-4672-a8f2-2b5b1f4e1c3a';
+    await processarInvocacao(corpo({ tarefaId }), { ...deps(), registro }, () => undefined);
+    const chaves = [...registro.itens.keys()];
+    expect(chaves).toHaveLength(1);
+    expect(chaves[0]).toMatch(new RegExp(`#${tarefaId}$`));
   });
 
   it('recusa corpo sem userId', async () => {

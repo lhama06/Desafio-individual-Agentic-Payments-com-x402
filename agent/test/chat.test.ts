@@ -34,23 +34,33 @@ describe('usuário do evento', () => {
 
 describe('corpo do chat', () => {
   const msgs = [{ role: 'user', text: 'Quero dicas para Santos' }];
+  const tarefaId = '8f14e45f-ceea-4672-a8f2-2b5b1f4e1c3a';
+  const base = { tarefaId, messages: msgs };
 
-  it('aceita mensagens e teto manual dentro do limite', () => {
-    expect(lerCorpo(corpo({ messages: msgs, tetoManualUsdc: '0.05' }))).toEqual({
-      messages: msgs,
+  it('aceita mensagens, tarefa e teto manual dentro do limite', () => {
+    expect(lerCorpo(corpo({ ...base, tetoManualUsdc: '0.05' }))).toEqual({
+      ...base,
       tetoManualUsdc: '0.05',
     });
   });
 
-  it('recusa teto acima de 0,50 USDC, zero ou em formato livre', () => {
-    for (const t of ['0.51', '1', '0', '0.5000001', '50 centavos']) {
-      expect(lerCorpo(corpo({ messages: msgs, tetoManualUsdc: t }))).toBeNull();
+  it('aceita teto 0 (desativa compras) e recusa acima de 0,50 USDC ou em formato livre', () => {
+    for (const t of ['0.51', '1', '0.5000001', '50 centavos', '-0']) {
+      expect(lerCorpo(corpo({ ...base, tetoManualUsdc: t }))).toBeNull();
     }
-    expect(lerCorpo(corpo({ messages: msgs, tetoManualUsdc: '0.5' }))).not.toBeNull();
+    expect(lerCorpo(corpo({ ...base, tetoManualUsdc: '0.5' }))).not.toBeNull();
+    expect(lerCorpo(corpo({ ...base, tetoManualUsdc: '0' }))?.tetoManualUsdc).toBe('0');
+  });
+
+  it('exige o identificador da tarefa', () => {
+    expect(lerCorpo(corpo({ messages: msgs }))).toBeNull();
+    expect(lerCorpo(corpo({ messages: msgs, tarefaId: 'abc' }))).toBeNull();
   });
 
   it('exige que a última mensagem seja do usuário', () => {
-    expect(lerCorpo(corpo({ messages: [...msgs, { role: 'assistant', text: 'ok' }] }))).toBeNull();
+    expect(
+      lerCorpo(corpo({ ...base, messages: [...msgs, { role: 'assistant', text: 'ok' }] })),
+    ).toBeNull();
   });
 
   it('recusa corpo ausente, base64, JSON inválido ou grande demais', () => {
@@ -62,16 +72,17 @@ describe('corpo do chat', () => {
   });
 
   it('monta a invocação do runtime no formato do Bedrock', () => {
-    const c = lerCorpo(corpo({ messages: msgs }));
+    const c = lerCorpo(corpo(base));
     expect(c).not.toBeNull();
     if (!c) return;
     expect(montarInvocacao('u1', c)).toEqual({
       userId: 'u1',
+      tarefaId,
       messages: [{ role: 'user', content: [{ text: 'Quero dicas para Santos' }] }],
     });
-    expect(montarInvocacao('u1', { ...c, tetoManualUsdc: '0.1' })).toHaveProperty(
+    expect(montarInvocacao('u1', { ...c, tetoManualUsdc: '0' })).toHaveProperty(
       'tetoManualUsdc',
-      '0.1',
+      '0',
     );
   });
 });

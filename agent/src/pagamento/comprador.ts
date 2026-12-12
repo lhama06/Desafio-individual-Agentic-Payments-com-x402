@@ -12,6 +12,19 @@ export interface Signer {
   }): Promise<`0x${string}`>;
 }
 
+/**
+ * Espelho persistente do teto da tarefa (DynamoDB com escrita condicional). Garante o teto entre
+ * mensagens e invocações concorrentes: a reserva só vale se couber no que ainda resta na tarefa.
+ */
+export interface RegistroDeGasto {
+  reservar(valor: bigint): Promise<boolean>;
+  concluir(
+    valor: bigint,
+    status: 'confirmado' | 'liberado' | 'indeterminado',
+    detalhe: { recurso: string; transacao?: string; motivo?: string },
+  ): Promise<void>;
+}
+
 export type ResultadoCompra =
   | { status: 'pago'; dados: unknown; valor: bigint; transacao: string }
   | { status: 'gratis'; dados: unknown }
@@ -26,11 +39,12 @@ export function criarComprador(opts: {
   signer: Signer;
   rede: `${string}:${string}`;
   orcamento: Orcamento;
+  registro?: RegistroDeGasto;
   fetchImpl?: typeof fetch;
 }) {
   // Estado da compra em andamento (as compras de um comprador são sequenciais).
   interface Estado {
-    reserva?: { id: number; valor: bigint };
+    reserva?: { id: number; valor: bigint; recurso: string };
     bloqueio?: string;
   }
   let estado: Estado = {};
@@ -38,15 +52,38 @@ export function criarComprador(opts: {
   const lerEstado = (): Estado => estado;
 
   const client = new x402Client().register(opts.rede, new ExactEvmScheme(opts.signer));
-  client.onBeforePaymentCreation(({ paymentRequired, selectedRequirements }) => {
-    const decisao = opts.orcamento.reservar(paymentRequired.resource.url, selectedRequirements);
+  client.onBeforePaymentCreation(async ({ paymentRequired, selectedRequirements }) => {
+    const recurso = paymentRequired.resource.url;
+    const decisao = opts.orcamento.reservar(recurso, selectedRequirements);
     if (!decisao.ok) {
       estado.bloqueio = decisao.motivo;
-      return Promise.resolve({ abort: true as const, reason: decisao.motivo });
+      return { abort: true as const, reason: decisao.motivo };
     }
-    estado.reserva = { id: decisao.reservaId, valor: BigInt(selectedRequirements.amount) };
-    return Promise.resolve();
+    const valor = BigInt(selectedRequirements.amount);
+    if (opts.registro && !(await opts.registro.reservar(valor))) {
+      const motivo = 'teto da tarefa já usado em outra mensagem ou pedido simultâneo';
+      opts.orcamento.liberar(decisao.reservaId, motivo);
+      estado.bloqueio = motivo;
+      return { abort: true as const, reason: motivo };
+    }
+    estado.reserva = { id: decisao.reservaId, valor, recurso };
+    return undefined;
   });
+
+  async function concluir(
+    status: 'confirmado' | 'liberado' | 'indeterminado',
+    motivoOuTx: string,
+  ): Promise<void> {
+    const { reserva } = lerEstado();
+    if (!reserva) return;
+    if (status === 'confirmado') opts.orcamento.confirmar(reserva.id, motivoOuTx);
+    else if (status === 'liberado') opts.orcamento.liberar(reserva.id, motivoOuTx);
+    else opts.orcamento.marcarIndeterminado(reserva.id, motivoOuTx);
+    await opts.registro?.concluir(reserva.valor, status, {
+      recurso: reserva.recurso,
+      ...(status === 'confirmado' ? { transacao: motivoOuTx } : { motivo: motivoOuTx }),
+    });
+  }
 
   const fetchWithPayment = wrapFetchWithPayment(opts.fetchImpl ?? fetch, client);
 
@@ -56,18 +93,20 @@ export function criarComprador(opts: {
     try {
       res = await fetchWithPayment(url);
     } catch (err) {
-      const { reserva, bloqueio } = lerEstado();
-      if (reserva) opts.orcamento.liberar(reserva.id, 'erro de transporte');
+      const { bloqueio } = lerEstado();
+      // Assinado e talvez enviado: resultado indeterminado, nunca repetir o pagamento (guia, regra 4).
+      await concluir('indeterminado', 'erro de transporte; reconciliar antes de repetir');
       if (bloqueio) return { status: 'bloqueado', motivo: bloqueio };
       return { status: 'falhou', httpStatus: 0, motivo: (err as Error).message };
     }
 
     const { reserva } = lerEstado();
-    const header = res.headers.get('PAYMENT-RESPONSE') ?? res.headers.get('X-PAYMENT-RESPONSE');
+    // x402 v2: o resultado da liquidação vem só em PAYMENT-RESPONSE (sem o X-PAYMENT-RESPONSE da v1).
+    const header = res.headers.get('PAYMENT-RESPONSE');
     if (res.ok && reserva && header) {
       const settle = decodePaymentResponseHeader(header);
       if (settle.success) {
-        opts.orcamento.confirmar(reserva.id, settle.transaction);
+        await concluir('confirmado', settle.transaction);
         return {
           status: 'pago',
           dados: await res.json(),
@@ -76,7 +115,7 @@ export function criarComprador(opts: {
         };
       }
     }
-    if (reserva) opts.orcamento.liberar(reserva.id, `resposta HTTP ${res.status}`);
+    await concluir('liberado', `resposta HTTP ${res.status}`);
     if (res.ok) return { status: 'gratis', dados: await res.json() };
     return { status: 'falhou', httpStatus: res.status, motivo: await motivoDaFalha(res) };
   };
