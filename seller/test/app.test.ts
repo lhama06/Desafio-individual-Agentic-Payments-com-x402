@@ -90,6 +90,7 @@ describe('rotas pagas sem pagamento: HTTP 402', () => {
       network: NETWORK,
       amount, // USDC tem 6 casas decimais: 0,01 = 10000
       payTo: PAY_TO,
+      maxTimeoutSeconds: 300, // folga para relógio do buyer e liquidação on-chain
     });
     expect(required.accepts[0]?.asset.toLowerCase()).toBe(USDC_BASE_SEPOLIA.toLowerCase());
   });

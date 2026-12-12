@@ -37,7 +37,9 @@ export function buildRoutes(opts: Pick<SellerOptions, 'payTo' | 'network'>): Rou
             price: `$${o.precoUsdc}`,
             network: opts.network,
             payTo: opts.payTo,
-            maxTimeoutSeconds: 60,
+            // Janela da autorização EIP-3009 (validBefore = relógio do buyer + este valor).
+            // 60 s deixava pouca folga para relógio adiantado/atrasado e para a liquidação.
+            maxTimeoutSeconds: JANELA_PAGAMENTO_S,
           },
         ],
         description: o.descricao,
@@ -88,6 +90,9 @@ export function motivoDosCabecalhos(liquidacao: unknown, exigencia: unknown): st
   }
   return 'sem motivo informado';
 }
+
+/** Validade da autorização de pagamento, em segundos. */
+export const JANELA_PAGAMENTO_S = 300;
 
 export function createApp(opts: SellerOptions): Express {
   const now = opts.now ?? (() => new Date());
