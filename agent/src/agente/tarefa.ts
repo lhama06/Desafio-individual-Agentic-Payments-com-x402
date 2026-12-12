@@ -114,6 +114,8 @@ export interface ResultadoTarefa {
   extrato: readonly Lancamento[];
   gasto: bigint;
   bloqueiosDeModo: { rota: string; modo: string }[];
+  /** Dados comprados (pagos), para a interface montar as fichas. */
+  compras: { rota: string; dados: unknown }[];
 }
 
 type ToolResult = Record<string, unknown>;
@@ -125,6 +127,7 @@ export async function executarTarefa(
   const fetchImpl = deps.fetchImpl ?? fetch;
   const historico: Message[] = [...mensagens];
   const bloqueiosDeModo: { rota: string; modo: string }[] = [];
+  const compras: { rota: string; dados: unknown }[] = [];
   let pedido: Pedido | undefined;
   let teto: CalculoTeto | undefined;
   let orcamento: Orcamento | undefined;
@@ -200,6 +203,7 @@ export async function executarTarefa(
           Object.entries(parametros).map(([k, v]): [string, string] => [k, String(v)]),
         ).toString();
         const r = await comprar(`${deps.sellerUrl}${rota}?${qs}`);
+        if (r.status === 'pago') compras.push({ rota, dados: r.dados });
         return {
           ...r,
           ...('valor' in r ? { valor: atomicoParaUsdc(r.valor) } : {}),
@@ -252,6 +256,7 @@ export async function executarTarefa(
       extrato: orcamento?.extrato ?? [],
       gasto: orcamento?.gasto ?? 0n,
       bloqueiosDeModo,
+      compras,
     };
   }
 }

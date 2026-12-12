@@ -107,6 +107,8 @@ describe('eventos do runtime', () => {
       ),
     );
     expect(r.map((e) => e.type)).toEqual(['status', 'resposta', 'recibo']);
+    const d = await coletar(eventosDoRuntime(partes('{"type":"dados","compras":[]}\n')));
+    expect(d).toHaveLength(1);
   });
 
   it('transforma erro do runtime em falha genérica', async () => {

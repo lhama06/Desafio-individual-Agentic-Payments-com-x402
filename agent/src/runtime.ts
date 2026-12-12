@@ -48,6 +48,7 @@ export type Evento =
       }[];
       bloqueiosDeModo: { rota: string; modo: string }[];
     }
+  | { type: 'dados'; compras: { rota: string; dados: unknown }[] }
   | { type: 'error'; code: string; message: string };
 
 /** Dependências fixas do runtime (Bedrock, KMS, seller) sem o teto, que vem por invocação. */
@@ -81,6 +82,7 @@ export async function processarInvocacao(
         }
       : {}),
   });
+  if (r.compras.length) emit({ type: 'dados', compras: r.compras });
   emit({
     type: 'recibo',
     gastoUsdc: atomicoParaUsdc(r.gasto),

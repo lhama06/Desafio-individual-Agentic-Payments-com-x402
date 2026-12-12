@@ -80,7 +80,7 @@ export function sessaoDoRuntime(userId: string, aleatorio: string = randomUUID()
   return createHash('sha256').update(`${userId}:${aleatorio}`).digest('hex');
 }
 
-const TIPOS_REPASSADOS = new Set(['status', 'resposta', 'recibo']);
+const TIPOS_REPASSADOS = new Set(['status', 'resposta', 'dados', 'recibo']);
 
 /**
  * Lê o NDJSON do runtime e devolve só os eventos que a interface conhece. Erros do runtime viram

@@ -61,7 +61,12 @@ function deps(): RuntimeDeps {
       });
       if (!d.ok) return Promise.resolve({ status: 'bloqueado', motivo: d.motivo });
       orcamento.confirmar(d.reservaId, '0xtx');
-      return Promise.resolve({ status: 'pago', dados: {}, valor: 30_000n, transacao: '0xtx' });
+      return Promise.resolve({
+        status: 'pago',
+        dados: { sessoes: ['10:00'] },
+        valor: 30_000n,
+        transacao: '0xtx',
+      });
     },
   };
 }
@@ -73,16 +78,20 @@ const corpo = (extra: Record<string, unknown> = {}) => ({
 });
 
 describe('processarInvocacao', () => {
-  it('emite status, resposta com teto calculado e recibo', async () => {
+  it('emite status, resposta com teto calculado, dados comprados e recibo', async () => {
     const eventos: Evento[] = [];
     await processarInvocacao(corpo(), deps(), (e) => eventos.push(e));
-    expect(eventos.map((e) => e.type)).toEqual(['status', 'resposta', 'recibo']);
+    expect(eventos.map((e) => e.type)).toEqual(['status', 'resposta', 'dados', 'recibo']);
+    expect(eventos[2]).toEqual({
+      type: 'dados',
+      compras: [{ rota: '/bilheteria/cotacoes', dados: { sessoes: ['10:00'] } }],
+    });
     expect(eventos[1]).toMatchObject({
       text: 'pronto',
       modo: 'guia_local',
       teto: { usdc: '0.07', origem: 'calculado' },
     });
-    expect(eventos[2]).toMatchObject({
+    expect(eventos[3]).toMatchObject({
       gastoUsdc: '0.03',
       lancamentos: [{ status: 'confirmado', transacao: '0xtx' }],
     });
@@ -139,7 +148,7 @@ describe('servidor HTTP do AgentCore', () => {
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l) as Evento);
-    expect(linhas.map((e) => e.type)).toEqual(['status', 'resposta', 'recibo']);
+    expect(linhas.map((e) => e.type)).toEqual(['status', 'resposta', 'dados', 'recibo']);
   });
 
   it('corpo inválido vira 400 com evento de erro', async () => {
