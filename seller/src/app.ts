@@ -1,7 +1,7 @@
 import type { FacilitatorClient, RoutesConfig } from '@x402/core/server';
 import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { paymentMiddleware, x402ResourceServer } from '@x402/express';
-import express, { type Express } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import type { z } from 'zod';
 import { DESTINOS } from './data/destinos.js';
 import {
@@ -45,6 +45,48 @@ export function buildRoutes(opts: Pick<SellerOptions, 'payTo' | 'network'>): Rou
       },
     ]),
   );
+}
+
+/**
+ * Registra no log por que um pagamento enviado foi recusado. O x402 devolve o motivo só nos
+ * cabeçalhos (PAYMENT-RESPONSE na liquidação, PAYMENT-REQUIRED na verificação) e corpo vazio.
+ * Nunca registra a assinatura nem o payload.
+ */
+export function registrarFalhaDePagamento(req: Request, res: Response, next: NextFunction): void {
+  if (req.get('PAYMENT-SIGNATURE')) {
+    res.on('finish', () => {
+      if (res.statusCode < 400) return;
+      console.warn('pagamento recusado', {
+        rota: req.path,
+        status: res.statusCode,
+        motivo: motivoDosCabecalhos(
+          res.getHeader('PAYMENT-RESPONSE'),
+          res.getHeader('PAYMENT-REQUIRED'),
+        ),
+      });
+    });
+  }
+  next();
+}
+
+export function motivoDosCabecalhos(liquidacao: unknown, exigencia: unknown): string {
+  for (const [valor, campos] of [
+    [liquidacao, ['errorReason', 'errorMessage']],
+    [exigencia, ['error']],
+  ] as const) {
+    if (typeof valor !== 'string') continue;
+    try {
+      const dados = JSON.parse(Buffer.from(valor, 'base64').toString('utf8')) as Record<
+        string,
+        unknown
+      >;
+      const partes = campos.map((c) => dados[c]).filter((v) => typeof v === 'string' && v);
+      if (partes.length) return partes.join(': ');
+    } catch {
+      // cabeçalho ilegível: segue para o próximo
+    }
+  }
+  return 'sem motivo informado';
 }
 
 export function createApp(opts: SellerOptions): Express {
@@ -106,6 +148,7 @@ export function createApp(opts: SellerOptions): Express {
   });
 
   // ---------- Rotas pagas (x402) ----------
+  app.use(registrarFalhaDePagamento);
   app.use(validarAntesDoPagamento);
 
   const resourceServer = new x402ResourceServer(opts.facilitator).register(

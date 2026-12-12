@@ -1,6 +1,6 @@
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { describe, expect, it } from 'vitest';
-import { criarComprador } from '../src/pagamento/comprador.js';
+import { criarComprador, motivoDaFalha } from '../src/pagamento/comprador.js';
 import { Orcamento, usdcParaAtomico } from '../src/pagamento/orcamento.js';
 
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -125,6 +125,35 @@ describe('comprador x402', () => {
     expect(r).toMatchObject({ status: 'falhou', httpStatus: 500 });
     expect(o.gasto).toBe(0n);
     expect(o.disponivel).toBe(50_000n);
+  });
+
+  it('explica a recusa a partir dos cabeçalhos do x402', async () => {
+    const liquidacao = new Response('{}', {
+      status: 402,
+      headers: {
+        'PAYMENT-RESPONSE': b64({
+          success: false,
+          errorReason: 'insufficient_funds',
+          errorMessage: 'saldo',
+        }),
+      },
+    });
+    expect(await motivoDaFalha(liquidacao)).toBe('liquidação recusada: insufficient_funds (saldo)');
+    const verificacao = new Response('{}', {
+      status: 402,
+      headers: { 'PAYMENT-REQUIRED': b64({ error: 'invalid_exact_evm_payload_signature' }) },
+    });
+    expect(await motivoDaFalha(verificacao)).toBe(
+      'pagamento recusado: invalid_exact_evm_payload_signature',
+    );
+    expect(await motivoDaFalha(new Response('{}', { status: 402 }))).toBe(
+      'recusado sem motivo informado',
+    );
+    expect(
+      await motivoDaFalha(
+        new Response('x', { status: 402, headers: { 'PAYMENT-RESPONSE': '%%%' } }),
+      ),
+    ).toBe('x');
   });
 
   it('rota grátis não gasta', async () => {

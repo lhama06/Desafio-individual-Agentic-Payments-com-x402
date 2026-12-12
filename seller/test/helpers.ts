@@ -9,7 +9,7 @@ export const USDC_BASE_SEPOLIA = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 export const AGORA = new Date('2026-12-11T16:00:00Z');
 
 /** Facilitador falso: aceita qualquer pagamento e registra as liquidações. Sem rede. */
-export function fakeFacilitator(opts: { valid?: boolean } = {}) {
+export function fakeFacilitator(opts: { valid?: boolean; settleError?: string } = {}) {
   const settled: unknown[] = [];
   const client: FacilitatorClient = {
     getSupported: () =>
@@ -26,6 +26,14 @@ export function fakeFacilitator(opts: { valid?: boolean } = {}) {
       ),
     settle: (payload) => {
       settled.push(payload);
+      if (opts.settleError) {
+        return Promise.resolve({
+          success: false,
+          errorReason: opts.settleError,
+          transaction: '',
+          network: NETWORK,
+        });
+      }
       return Promise.resolve({
         success: true,
         transaction: '0xabc123',

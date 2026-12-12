@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   decodeHeader,
   encodeHeader,
@@ -246,10 +246,31 @@ describe('rotas pagas com pagamento', () => {
     expect(inexistente).toEqual({ id: 'nao-existe', encontrado: false });
   });
 
-  it('pagamento inválido não entrega o dado nem liquida', async () => {
+  it('pagamento inválido não entrega o dado nem liquida, e registra o motivo', async () => {
+    const aviso = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const facilitator = fakeFacilitator({ valid: false });
     const res = await pagar(ROTAS.agenda, facilitator);
     expect(res.status).toBe(402);
     expect(facilitator.settled).toHaveLength(0);
+    expect(aviso).toHaveBeenCalledWith(
+      'pagamento recusado',
+      expect.objectContaining({ status: 402, motivo: 'invalid_signature' }),
+    );
+    aviso.mockRestore();
+  });
+
+  it('liquidação recusada devolve 402 e registra o motivo do facilitador', async () => {
+    const aviso = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await pagar(ROTAS.agenda, fakeFacilitator({ settleError: 'insufficient_funds' }));
+    expect(res.status).toBe(402);
+    const liquidacao = decodeHeader<{ success: boolean; errorReason: string }>(
+      res.headers['payment-response'],
+    );
+    expect(liquidacao).toMatchObject({ success: false, errorReason: 'insufficient_funds' });
+    expect(aviso).toHaveBeenCalledWith(
+      'pagamento recusado',
+      expect.objectContaining({ motivo: 'insufficient_funds' }),
+    );
+    aviso.mockRestore();
   });
 });

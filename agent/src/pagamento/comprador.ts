@@ -78,6 +78,33 @@ export function criarComprador(opts: {
     }
     if (reserva) opts.orcamento.liberar(reserva.id, `resposta HTTP ${res.status}`);
     if (res.ok) return { status: 'gratis', dados: await res.json() };
-    return { status: 'falhou', httpStatus: res.status, motivo: await res.text() };
+    return { status: 'falhou', httpStatus: res.status, motivo: await motivoDaFalha(res) };
   };
+}
+
+/**
+ * O x402 manda o motivo da recusa nos cabeçalhos e deixa o corpo vazio:
+ * PAYMENT-RESPONSE quando a liquidação falha, PAYMENT-REQUIRED quando a verificação falha.
+ */
+export async function motivoDaFalha(res: Response): Promise<string> {
+  const ler = (nome: string): Record<string, unknown> | undefined => {
+    const valor = res.headers.get(nome);
+    if (!valor) return undefined;
+    try {
+      return JSON.parse(Buffer.from(valor, 'base64').toString('utf8')) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
+  };
+  const texto = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  const liquidacao = ler('PAYMENT-RESPONSE');
+  const motivo = texto(liquidacao?.errorReason);
+  if (motivo) {
+    const detalhe = texto(liquidacao?.errorMessage);
+    return `liquidação recusada: ${motivo}${detalhe ? ` (${detalhe})` : ''}`;
+  }
+  const verificacao = texto(ler('PAYMENT-REQUIRED')?.error);
+  if (verificacao) return `pagamento recusado: ${verificacao}`;
+  const corpo = (await res.text()).trim();
+  return corpo && corpo !== '{}' ? corpo : 'recusado sem motivo informado';
 }
