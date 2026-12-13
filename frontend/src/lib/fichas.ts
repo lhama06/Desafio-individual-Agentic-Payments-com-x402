@@ -34,6 +34,8 @@ export interface FichaHospedagem {
   condicoes?: { checkin: string; checkout: string; cancelamento: string };
   fotos: Foto[];
   fonteUrl?: string;
+  /** Só em fichas completas e disponíveis: o que vai no POST /reservas. */
+  reservavel?: { id: string; checkin: string; checkout: string; hospedes: number };
 }
 
 export interface FichaSimples {
@@ -115,6 +117,13 @@ function hospedagem(h: Obj, completa: boolean, sellerUrl: string): FichaHospedag
     };
   }
   if (fonte) ficha.fonteUrl = fonte.startsWith('/') ? `${sellerUrl}${fonte}` : fonte;
+  const datas = obj(h.datas);
+  const entrada = texto(datas.checkin);
+  const saida = texto(datas.checkout);
+  const hospedes = numero(h.hospedes);
+  if (completa && ficha.disponivel && entrada && saida && hospedes && total !== undefined) {
+    ficha.reservavel = { id, checkin: entrada, checkout: saida, hospedes };
+  }
   return ficha;
 }
 

@@ -6,7 +6,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/server.ts', 'src/lambda.ts'],
+      exclude: ['src/server.ts', 'src/lambda.ts', 'src/reservas-lambda.ts'],
       reporter: ['text', 'lcov'],
       thresholds: { lines: 80, functions: 80, branches: 75, statements: 80 },
     },

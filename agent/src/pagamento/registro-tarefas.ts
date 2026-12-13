@@ -13,6 +13,7 @@ import {
   PutCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
+import type { OfertaReservavel } from '../agente/ofertas-reserva.js';
 import type { CalculoTeto, Pedido } from '../agente/pedido.js';
 import type { RegistroDeGasto } from './comprador.js';
 
@@ -33,6 +34,8 @@ export interface RegistroTarefas {
   /** Fixa pedido e teto se a tarefa ainda não existe; senão devolve o que já estava gravado. */
   fixar(chave: ChaveTarefa, pedido: Pedido, teto: CalculoTeto): Promise<EstadoTarefa>;
   gasto(chave: ChaveTarefa): RegistroDeGasto;
+  /** Guarda o que o agente comprou e pode ser reservado pelo botão da interface. */
+  registrarOfertas(chave: ChaveTarefa, ofertas: OfertaReservavel[]): Promise<void>;
 }
 
 /** Tarefas expiram em 30 dias (TTL), depois de servirem de recibo. */
@@ -108,6 +111,18 @@ export function criarRegistroDynamo(
         return existente;
       }
     },
+    async registrarOfertas(chave, ofertas) {
+      if (!ofertas.length) return;
+      await doc.send(
+        new UpdateCommand({
+          TableName: tabela,
+          Key: chave,
+          UpdateExpression: 'SET ofertas = list_append(if_not_exists(ofertas, :vazio), :o)',
+          ConditionExpression: 'attribute_exists(userId)',
+          ExpressionAttributeValues: { ':vazio': [], ':o': ofertas },
+        }),
+      );
+    },
     gasto(chave) {
       return {
         async reservar(valor) {
@@ -154,9 +169,12 @@ export function criarRegistroDynamo(
 
 /** Mesmas regras em memória: CLI local e testes. */
 export function criarRegistroEmMemoria(): RegistroTarefas & {
-  itens: Map<string, EstadoTarefa & { lancamentos: unknown[] }>;
+  itens: Map<string, EstadoTarefa & { lancamentos: unknown[]; ofertas?: OfertaReservavel[] }>;
 } {
-  const itens = new Map<string, EstadoTarefa & { lancamentos: unknown[] }>();
+  const itens = new Map<
+    string,
+    EstadoTarefa & { lancamentos: unknown[]; ofertas?: OfertaReservavel[] }
+  >();
   const k = (c: ChaveTarefa) => `${c.userId}#${c.tarefaId}`;
   return {
     itens,
@@ -167,6 +185,11 @@ export function criarRegistroEmMemoria(): RegistroTarefas & {
       const novo = { pedido, teto, disponivel: teto.teto, lancamentos: [] };
       itens.set(k(c), novo);
       return Promise.resolve(novo);
+    },
+    registrarOfertas(c, ofertas) {
+      const t = itens.get(k(c));
+      if (t) t.ofertas = [...(t.ofertas ?? []), ...ofertas];
+      return Promise.resolve();
     },
     gasto(c) {
       return {

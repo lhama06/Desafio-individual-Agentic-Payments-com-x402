@@ -180,3 +180,25 @@ textarea {
   margin: 0.25rem 0 0;
   padding-left: 1.25rem;
 }
+
+.cartao-reserva {
+  border: 2px solid #1d4ed8;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  background: #f8faff;
+}
+.cartao-reserva fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.5rem 0;
+}
+.cartao-reserva .acoes {
+  display: flex;
+  gap: 0.5rem;
+}
+.sucesso {
+  color: #166534;
+  font-weight: 600;
+}

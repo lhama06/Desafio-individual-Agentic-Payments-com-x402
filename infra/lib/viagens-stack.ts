@@ -31,6 +31,8 @@ export interface CodigoDasFuncoes {
   runtime: string;
   /** Pasta com o index.js da Lambda de chat (agent/build/chat). */
   chat: string;
+  /** Pasta com o index.js da Lambda de reservas simuladas (seller/build/reservas). */
+  reservas: string;
 }
 
 export interface ViagensStackProps extends StackProps {
@@ -274,6 +276,28 @@ export class ViagensStack extends Stack {
       },
     });
 
+    // Reserva simulada: só pelo botão da interface (token Cognito), sobre a tarefa do próprio usuário.
+    const reservasLogs = this.logGroup(`${prefixo}-viagens-reservas`);
+    const roleReservas = this.roleLambda('ReservasRole', reservasLogs);
+    roleReservas.addToPolicy(
+      new iam.PolicyStatement({
+        actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
+        resources: [tarefas.tableArn],
+      }),
+    );
+    const reservas = new lambda.Function(this, 'ReservasFunction', {
+      functionName: `${prefixo}-viagens-reservas`,
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: lambda.Architecture.ARM_64,
+      handler: 'index.handler',
+      code: lambda.Code.fromAsset(codigo.reservas),
+      role: roleReservas,
+      logGroup: reservasLogs,
+      timeout: Duration.seconds(10),
+      memorySize: 256,
+      environment: { FRONTEND_ORIGIN: origemFrontend, TAREFAS_TABLE: tarefas.tableName },
+    });
+
     // Cognito só por convite (sem auto-cadastro).
     const pool = new cognito.UserPool(this, 'UserPool', {
       userPoolName: `${prefixo}-viagens`,
@@ -343,6 +367,13 @@ export class ViagensStack extends Stack {
       'Integration.Uri',
       `arn:${this.partition}:apigateway:${this.region}:lambda:path/2021-11-15/functions/${chat.functionArn}/response-streaming-invocations`,
     );
+    api.root
+      .addResource('reservas')
+      .addMethod(
+        'POST',
+        new apigateway.LambdaIntegration(reservas, { proxy: true, allowTestInvoke: false }),
+        { authorizationType: apigateway.AuthorizationType.COGNITO, authorizer: autorizador },
+      );
     for (const [nome, tipo] of [
       ['Unauthorized', apigateway.ResponseType.UNAUTHORIZED],
       ['ClientError', apigateway.ResponseType.DEFAULT_4XX],

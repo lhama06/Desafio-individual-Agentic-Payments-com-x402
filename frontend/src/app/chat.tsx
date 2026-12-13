@@ -4,7 +4,8 @@ import { fetchAuthSession } from 'aws-amplify/auth';
 import { useRef, useState } from 'react';
 import type { AppConfig } from '../lib/config';
 import { lerEventos, type Evento } from '../lib/eventos';
-import { montarFichas, type Ficha } from '../lib/fichas';
+import { montarFichas, type Ficha, type FichaHospedagem } from '../lib/fichas';
+import { CartaoReserva } from './cartao-reserva';
 import { Fichas } from './fichas';
 import { Recibo } from './recibo';
 
@@ -29,6 +30,7 @@ export function Chat({ config }: { config: AppConfig }) {
   const [fichas, setFichas] = useState<Ficha[]>([]);
   const [recibo, setRecibo] = useState<ReciboEvento>();
   const [tetoManual, setTetoManual] = useState('');
+  const [reservando, setReservando] = useState<FichaHospedagem>();
   const fim = useRef<HTMLDivElement>(null);
 
   function reiniciar() {
@@ -37,6 +39,7 @@ export function Chat({ config }: { config: AppConfig }) {
     setTeto(undefined);
     setFichas([]);
     setRecibo(undefined);
+    setReservando(undefined);
     setErro('');
   }
 
@@ -155,7 +158,18 @@ export function Chat({ config }: { config: AppConfig }) {
       </div>
       <aside className="lateral">
         <Recibo teto={teto} recibo={recibo} />
-        <Fichas fichas={fichas} />
+        {reservando && (
+          <CartaoReserva
+            key={reservando.chave}
+            config={config}
+            tarefaId={tarefaId}
+            ficha={reservando}
+            onFechar={() => {
+              setReservando(undefined);
+            }}
+          />
+        )}
+        <Fichas fichas={fichas} onReservar={setReservando} />
       </aside>
     </section>
   );

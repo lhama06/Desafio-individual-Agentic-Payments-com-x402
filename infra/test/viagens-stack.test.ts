@@ -12,7 +12,7 @@ const PAY_TO = '0x6408E204426F0A6512c2eDABe894D1428477c764';
 function codigoFalso() {
   const dir = mkdtempSync(join(tmpdir(), 'infra-'));
   writeFileSync(join(dir, 'index.js'), 'exports.handler = async () => ({});');
-  return { seller: dir, runtime: dir, chat: dir };
+  return { seller: dir, runtime: dir, chat: dir, reservas: dir };
 }
 
 function template(somenteBackend = false) {
@@ -109,12 +109,14 @@ describe('ViagensStack', () => {
     const dynamo = declaracoes(t).filter((d) =>
       [d.Action].flat().some((a) => a.startsWith('dynamodb:')),
     );
-    expect(dynamo).toHaveLength(1);
-    expect([dynamo[0]?.Action].flat().sort()).toEqual([
-      'dynamodb:GetItem',
-      'dynamodb:PutItem',
-      'dynamodb:UpdateItem',
-    ]);
+    // Agente (fixa teto e gasta) e Lambda de reservas (só lê e anexa a reserva); nada de Scan/Delete.
+    expect(dynamo.map((d) => [d.Action].flat().sort())).toEqual(
+      expect.arrayContaining([
+        ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
+      ]),
+    );
+    expect(dynamo).toHaveLength(2);
     t.hasResourceProperties('AWS::BedrockAgentCore::Runtime', {
       EnvironmentVariables: Match.objectLike({ TAREFAS_TABLE: Match.anyValue() }),
     });
@@ -136,13 +138,13 @@ describe('ViagensStack', () => {
     });
   });
 
-  it('chat exige Cognito; seller é público mas só aceita GET', () => {
+  it('chat e reservas exigem Cognito; seller é público mas só aceita GET', () => {
     const metodos = Object.values(
       t.findResources('AWS::ApiGateway::Method') as Record<string, Recurso>,
     );
     const post = metodos.filter((m) => m.Properties.HttpMethod === 'POST');
-    expect(post).toHaveLength(1);
-    expect(post[0]?.Properties.AuthorizationType).toBe('COGNITO_USER_POOLS');
+    expect(post).toHaveLength(2);
+    for (const m of post) expect(m.Properties.AuthorizationType).toBe('COGNITO_USER_POOLS');
     for (const m of metodos.filter((x) => x.Properties.AuthorizationType === 'NONE')) {
       expect(['GET', 'OPTIONS']).toContain(m.Properties.HttpMethod);
     }
@@ -215,5 +217,21 @@ describe('ViagensStack', () => {
           codigo: codigoFalso(),
         }),
     ).toThrow('payTo');
+  });
+
+  it('POST /reservas exige Cognito e a Lambda só lê e atualiza a tabela de tarefas', () => {
+    t.hasResourceProperties('AWS::ApiGateway::Method', {
+      HttpMethod: 'POST',
+      AuthorizationType: 'COGNITO_USER_POOLS',
+      ResourceId: Match.objectLike({ Ref: Match.stringLikeRegexp('Apireservas') }),
+    });
+    t.hasResourceProperties('AWS::IAM::Policy', {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({ Action: ['dynamodb:GetItem', 'dynamodb:UpdateItem'] }),
+        ]),
+      },
+      Roles: [Match.objectLike({ Ref: Match.stringLikeRegexp('ReservasRole') })],
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { ofertasDaDisponibilidade } from './ofertas-reserva.js';
 import type {
   ContentBlock,
   ConverseCommandInput,
@@ -203,7 +204,12 @@ export async function executarTarefa(
           Object.entries(parametros).map(([k, v]): [string, string] => [k, String(v)]),
         ).toString();
         const r = await comprar(`${deps.sellerUrl}${rota}?${qs}`);
-        if (r.status === 'pago') compras.push({ rota, dados: r.dados });
+        if (r.status === 'pago') {
+          compras.push({ rota, dados: r.dados });
+          if (persistente && rota === '/hospedagem/disponibilidade') {
+            await persistente.r.registrarOfertas(persistente.c, ofertasDaDisponibilidade(r.dados));
+          }
+        }
         return {
           ...r,
           ...('valor' in r ? { valor: atomicoParaUsdc(r.valor) } : {}),

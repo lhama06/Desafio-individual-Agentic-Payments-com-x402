@@ -26,6 +26,7 @@ new ViagensStack(app, `${prefixo}-viagens`, {
     seller: resolve(raiz, 'seller/build/lambda'),
     runtime: resolve(raiz, 'agent/build/runtime'),
     chat: resolve(raiz, 'agent/build/chat'),
+    reservas: resolve(raiz, 'seller/build/reservas'),
   },
   synthesizer: sintetizador(prefixo),
   env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: 'us-east-1' },

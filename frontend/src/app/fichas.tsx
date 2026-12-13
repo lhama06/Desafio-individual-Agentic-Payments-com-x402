@@ -2,7 +2,13 @@ import { brl, type Ficha, type FichaHospedagem } from '../lib/fichas';
 
 const metros = (m: number) => (m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
-function Hospedagem({ f }: { f: FichaHospedagem }) {
+function Hospedagem({
+  f,
+  onReservar,
+}: {
+  f: FichaHospedagem;
+  onReservar?: ((f: FichaHospedagem) => void) | undefined;
+}) {
   return (
     <article className={`ficha ${f.disponivel === false ? 'indisponivel' : ''}`}>
       {f.fotos.length > 0 && (
@@ -62,18 +68,33 @@ function Hospedagem({ f }: { f: FichaHospedagem }) {
           Ver na fonte ↗
         </a>
       )}
+      {f.reservavel && onReservar && (
+        <button
+          onClick={() => {
+            onReservar(f);
+          }}
+        >
+          Reservar
+        </button>
+      )}
     </article>
   );
 }
 
-export function Fichas({ fichas }: { fichas: Ficha[] }) {
+export function Fichas({
+  fichas,
+  onReservar,
+}: {
+  fichas: Ficha[];
+  onReservar?: (f: FichaHospedagem) => void;
+}) {
   if (fichas.length === 0) return null;
   return (
     <section aria-label="Opções encontradas">
       <h2>Opções</h2>
       {fichas.map((f) =>
         f.tipo === 'hospedagem' ? (
-          <Hospedagem key={f.chave} f={f} />
+          <Hospedagem key={f.chave} f={f} onReservar={onReservar} />
         ) : (
           <article key={f.chave} className="ficha">
             <h3>{f.titulo}</h3>

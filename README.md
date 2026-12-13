@@ -107,6 +107,8 @@ stack `<prefixo>-viagens` em `us-east-1`:
 - **Seller x402** em Lambda atrás de uma API pública só de leitura (o pagamento é a autorização). Com
   `--gas-kms-key-id`, ele é o próprio facilitador: verifica e liquida pagando o gas com essa chave KMS.
 - **DynamoDB** `<prefixo>-viagens-tarefas`: teto e saldo por tarefa, com reservas por escrita condicional.
+- **Reserva simulada** `POST /reservas` (Cognito): botão **Reservar** na ficha abre o cartão de confirmação com o
+  escopo; a Lambda só aceita opções consultadas na tarefa e confere o preço de novo. Nada é cobrado.
 - **Frontend** em S3 + CloudFront (modo `full`): `deploy.mjs` roda `npm ci` + `npm run build` em `frontend/`,
   sobe `dist/` e grava `config.json` (API, seller, Cognito) gerado das saídas da stack. Fotos das fichas são
   ilustrações em `frontend/public/demo/fotos/`.

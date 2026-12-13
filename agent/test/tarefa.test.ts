@@ -303,4 +303,67 @@ describe('executarTarefa', () => {
     expect(JSON.stringify(segunda.vistos)).toContain('o teto é fixo');
     expect(registro.itens.get('u1#t1')?.disponivel).toBe(10_000n);
   });
+
+  it('hospedagem disponível comprada vira oferta reservável da tarefa', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't2' };
+    const disponibilidade = {
+      rota: '/hospedagem/disponibilidade',
+      parametros: {
+        destino: 'santos',
+        ids: 'stos-chale-mar-azul,stos-hotel-orla-gonzaga',
+        checkin: '2027-01-15',
+        checkout: '2027-01-17',
+        hospedes: 4,
+      },
+      motivo: 'finalistas',
+    };
+    const m = modelo([
+      {
+        tool: 'registrar_pedido',
+        input: { ...guiaLocal, modo: 'planejar', quer_hospedagem: true },
+      },
+      { tool: 'comprar_consulta', input: disponibilidade },
+      { texto: 'pronto' },
+    ]);
+    const { d } = deps(m.converse, { registro, tarefa });
+    const comprador = d.criarComprador;
+    d.criarComprador = (o, r) => {
+      const comprar = comprador(o, r);
+      return async (url) => {
+        const res = await comprar(url);
+        return res.status === 'pago'
+          ? {
+              ...res,
+              dados: {
+                destino: 'santos',
+                hospedagens: [
+                  {
+                    id: 'stos-chale-mar-azul',
+                    encontrado: true,
+                    disponivel: true,
+                    datas: { checkin: '2027-01-15', checkout: '2027-01-17' },
+                    hospedes: 4,
+                    preco: { total: 812.4 },
+                  },
+                  { id: 'stos-hotel-orla-gonzaga', encontrado: true, disponivel: false },
+                ],
+              },
+            }
+          : res;
+      };
+    };
+    await executarTarefa(user('planeja Santos'), d);
+    expect(registro.itens.get('u1#t2')?.ofertas).toEqual([
+      {
+        tipo: 'hospedagem',
+        id: 'stos-chale-mar-azul',
+        destino: 'santos',
+        checkin: '2027-01-15',
+        checkout: '2027-01-17',
+        hospedes: 4,
+        totalBrl: 812.4,
+      },
+    ]);
+  });
 });

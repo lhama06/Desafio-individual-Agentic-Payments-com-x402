@@ -122,4 +122,26 @@ describe('registro em memória', () => {
     expect((await r.ler(chave))?.disponivel).toBe(50_000n);
     expect(await r.gasto({ userId: 'x', tarefaId: 'y' }).reservar(1n)).toBe(false);
   });
+
+  it('registrarOfertas acumula as ofertas reserváveis na tarefa existente', async () => {
+    const doc = docFalso([]);
+    const r = criarRegistroDynamo('tabela', doc as never);
+    const oferta = {
+      tipo: 'hospedagem' as const,
+      id: 'h1',
+      destino: 'santos',
+      checkin: '2027-01-15',
+      checkout: '2027-01-17',
+      hospedes: 2,
+      totalBrl: 500,
+    };
+    await r.registrarOfertas(chave, []);
+    expect(doc.comandos).toHaveLength(0);
+    await r.registrarOfertas(chave, [oferta]);
+    expect(doc.comandos[0]?.input).toMatchObject({
+      UpdateExpression: 'SET ofertas = list_append(if_not_exists(ofertas, :vazio), :o)',
+      ConditionExpression: 'attribute_exists(userId)',
+      ExpressionAttributeValues: { ':vazio': [], ':o': [oferta] },
+    });
+  });
 });

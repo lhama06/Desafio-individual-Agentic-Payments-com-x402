@@ -57,7 +57,7 @@ Todos os preços ficam entre 0,01 e 0,03 USDC, muito abaixo do limite de ~US$ 0,
 - `GET /ofertas`: catálogo público de cada endpoint com preço, cobertura (cidades, horizonte de datas), frequência de atualização e exemplo de resposta. Exigido pelo enunciado ("publique gratuitamente preço, cobertura e atualização").
 - `GET /destinos`: lista de destinos e pontos de objetivo cadastrados (ex.: "Praia do Gonzaga", "Aquário de Santos") com coordenadas.
 - `GET /fontes/{id}`: página da fonte simulada de cada registro (ver seção 3.3), para o usuário conferir os dados.
-- `POST /reservas` (simulada, sem x402): grava uma reserva fictícia de hotel/passagem com preço em reais. ⚠️ *A "compra" do hotel e da passagem é simulada; o x402 paga a informação, não o hotel. Confirmar com o Gabriel que isso atende.*
+- `POST /reservas` (simulada, sem x402): na API autenticada (Cognito), não no seller público. Grava uma reserva fictícia de hospedagem na tarefa do usuário. Só aceita itens que o agente consultou na tarefa (`/hospedagem/disponibilidade`, gravados como `ofertas`), recalcula preço e disponibilidade e recusa se mudou (409). Idempotente por `reservaId`. Transporte fica para a próxima versão (o seletor de escopo mostra a opção desabilitada). ⚠️ *A "compra" do hotel é simulada; o x402 paga a informação, não o hotel.*
 
 ### 2.3 Dados e cobertura
 
