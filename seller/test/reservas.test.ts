@@ -122,7 +122,11 @@ describe('processarReserva', () => {
       reserva: { codigo: 'SIM-22222222', simulada: true, totalBrl: o.totalBrl, por: 'u1' },
     });
     expect(doc.comandos[1]?.input).toMatchObject({
-      ConditionExpression: 'attribute_exists(userId) AND NOT contains(reservaIds, :rid)',
+      ConditionExpression:
+        'attribute_exists(userId) AND NOT contains(reservaIds, :rid) AND NOT contains(reservaItens, :i0)',
+      ExpressionAttributeValues: expect.objectContaining({
+        ':i0': `hospedagem#${o.id}#${o.checkin}#${o.checkout}`,
+      }) as unknown,
     });
   });
 
@@ -143,6 +147,15 @@ describe('processarReserva', () => {
     const doc = docFalso([() => ({ Item: {} })]);
     const r = await processarReserva(deps(doc), 'u1', JSON.stringify(pedido(o)));
     expect(r.status).toBe(403);
+    expect(doc.comandos).toHaveLength(1);
+  });
+
+  it('a mesma hospedagem nas mesmas datas não é reservada de novo com outro reservaId', async () => {
+    const o = ofertaDisponivel();
+    const chave = `hospedagem#${o.id}#${o.checkin}#${o.checkout}`;
+    const doc = docFalso([() => ({ Item: { ofertas: [o], reservaItens: new Set([chave]) } })]);
+    const r = await processarReserva(deps(doc), 'u1', JSON.stringify(pedido(o)));
+    expect(r).toEqual({ status: 409, corpo: { erro: 'item_ja_reservado' } });
     expect(doc.comandos).toHaveLength(1);
   });
 });

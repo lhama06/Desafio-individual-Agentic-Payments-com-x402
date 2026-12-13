@@ -33,6 +33,7 @@ export function Chat({ config }: { config: AppConfig }) {
   const [recibo, setRecibo] = useState<ReciboEvento>();
   const [tetoManual, setTetoManual] = useState('');
   const [reservando, setReservando] = useState<FichaHospedagem>();
+  const [reservadas, setReservadas] = useState<Record<string, string>>({});
   const fim = useRef<HTMLDivElement>(null);
 
   function reiniciar() {
@@ -41,6 +42,7 @@ export function Chat({ config }: { config: AppConfig }) {
     setTeto(undefined);
     setRecibo(undefined);
     setReservando(undefined);
+    setReservadas({});
     setErro('');
   }
 
@@ -115,7 +117,7 @@ export function Chat({ config }: { config: AppConfig }) {
             <li key={i} className={m.role}>
               {m.role === 'assistant' ? <Resposta texto={m.text} /> : m.text}
               {m.fichas && m.fichas.length > 0 && (
-                <Fichas fichas={m.fichas} onReservar={setReservando} />
+                <Fichas fichas={m.fichas} onReservar={setReservando} reservadas={reservadas} />
               )}
             </li>
           ))}
@@ -137,9 +139,15 @@ export function Chat({ config }: { config: AppConfig }) {
             onChange={(ev) => {
               setTexto(ev.target.value);
             }}
+            onKeyDown={(ev) => {
+              if (ev.key === 'Enter' && !ev.shiftKey && !ev.nativeEvent.isComposing) {
+                ev.preventDefault();
+                void enviar();
+              }
+            }}
             maxLength={4000}
             rows={3}
-            placeholder="Para onde você quer ir?"
+            placeholder="Para onde você quer ir? (Enter envia, Shift+Enter quebra a linha)"
             disabled={ocupado}
           />
           <button type="submit" disabled={ocupado || !texto.trim()}>
@@ -175,6 +183,9 @@ export function Chat({ config }: { config: AppConfig }) {
             ficha={reservando}
             onFechar={() => {
               setReservando(undefined);
+            }}
+            onReservado={(codigo) => {
+              setReservadas((r) => ({ ...r, [reservando.chave]: codigo }));
             }}
           />
         )}

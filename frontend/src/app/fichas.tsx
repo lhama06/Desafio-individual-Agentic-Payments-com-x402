@@ -5,9 +5,11 @@ const metros = (m: number) => (m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} k
 function Hospedagem({
   f,
   onReservar,
+  reservada,
 }: {
   f: FichaHospedagem;
   onReservar?: ((f: FichaHospedagem) => void) | undefined;
+  reservada?: string | undefined;
 }) {
   return (
     <article className={`ficha ${f.disponivel === false ? 'indisponivel' : ''}`}>
@@ -64,20 +66,27 @@ function Hospedagem({
         <p className="dica">Resumo do catálogo: disponibilidade e estrutura não confirmadas.</p>
       )}
       {f.fotos.length > 0 && <p className="dica">Fotos ilustrativas.</p>}
-      {f.fonteUrl && (
-        <a href={f.fonteUrl} target="_blank" rel="noreferrer noopener">
-          Ver na fonte ↗
-        </a>
-      )}
-      {f.reservavel && onReservar && (
-        <button
-          onClick={() => {
-            onReservar(f);
-          }}
-        >
-          Reservar
-        </button>
-      )}
+      <div className="acoes-ficha">
+        {f.fonteUrl && (
+          <a href={f.fonteUrl} target="_blank" rel="noreferrer noopener">
+            Ver na fonte ↗
+          </a>
+        )}
+        {reservada ? (
+          <span className="sucesso">Reservado · {reservada}</span>
+        ) : (
+          f.reservavel &&
+          onReservar && (
+            <button
+              onClick={() => {
+                onReservar(f);
+              }}
+            >
+              Reservar
+            </button>
+          )
+        )}
+      </div>
     </article>
   );
 }
@@ -85,9 +94,12 @@ function Hospedagem({
 export function Fichas({
   fichas,
   onReservar,
+  reservadas = {},
 }: {
   fichas: Ficha[];
   onReservar?: (f: FichaHospedagem) => void;
+  /** Chave da ficha → código da reserva simulada já confirmada. */
+  reservadas?: Record<string, string>;
 }) {
   if (fichas.length === 0) return null;
   return (
@@ -95,7 +107,7 @@ export function Fichas({
       <h2>Opções</h2>
       {fichas.map((f) =>
         f.tipo === 'hospedagem' ? (
-          <Hospedagem key={f.chave} f={f} onReservar={onReservar} />
+          <Hospedagem key={f.chave} f={f} onReservar={onReservar} reservada={reservadas[f.chave]} />
         ) : (
           <article key={f.chave} className="ficha">
             <h3>{f.titulo}</h3>

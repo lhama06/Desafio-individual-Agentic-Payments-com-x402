@@ -153,3 +153,23 @@ describe('fichas', () => {
     expect(fichas[3]).toMatchObject({ titulo: 'A → B' });
   });
 });
+
+describe('fichas sem repetição', () => {
+  it('hospedagem consultada no catálogo e na disponibilidade aparece uma vez, completa e primeiro', () => {
+    const h = { id: 'h1', nome: 'Chalé', tipo: 'chale', encontrado: true };
+    const fichas = montarFichas(
+      [
+        {
+          rota: '/hospedagem/catalogo',
+          dados: { hospedagens: [h, { ...h, id: 'h2', nome: 'Hotel' }] },
+        },
+        {
+          rota: '/hospedagem/disponibilidade',
+          dados: { hospedagens: [{ ...h, disponivel: true }] },
+        },
+      ],
+      'https://seller',
+    );
+    expect(fichas.map((f) => f.chave)).toEqual(['disp-h1', 'cat-h2']);
+  });
+});

@@ -40,6 +40,7 @@ const MENSAGENS: Record<string, string> = {
   indisponivel: 'A opção ficou indisponível para essas datas.',
   escopo_indisponivel: 'Nesta versão só a hospedagem pode ser reservada.',
   reserva_ja_registrada: 'Esta reserva já foi confirmada.',
+  item_ja_reservado: 'Esta opção já foi reservada nesta tarefa.',
   tarefa_nao_encontrada: 'Tarefa não encontrada. Comece uma nova tarefa.',
 };
 

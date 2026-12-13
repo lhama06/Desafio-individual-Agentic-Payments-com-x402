@@ -177,5 +177,28 @@ export function montarFichas(
       });
     }
   });
-  return fichas;
+  return semRepetidas(fichas);
+}
+
+/**
+ * Uma hospedagem consultada nas duas rotas aparece uma vez só, na versão completa. As completas vêm
+ * primeiro (são os finalistas); as do catálogo ficam depois, como outras opções.
+ */
+function semRepetidas(fichas: Ficha[]): Ficha[] {
+  const completas = new Set(
+    fichas.flatMap((f) => (f.tipo === 'hospedagem' && f.completa ? [f.chave.slice(5)] : [])),
+  );
+  const vistas = new Set<string>();
+  const resto = fichas.filter((f) => {
+    if (f.tipo !== 'hospedagem') return true;
+    if (!f.completa && completas.has(f.chave.slice(4))) return false;
+    if (vistas.has(f.chave)) return false;
+    vistas.add(f.chave);
+    return true;
+  });
+  const hosp = (f: Ficha) => (f.tipo === 'hospedagem' ? (f.completa ? 0 : 1) : 2);
+  return resto
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => hosp(a.f) - hosp(b.f) || a.i - b.i)
+    .map((x) => x.f);
 }

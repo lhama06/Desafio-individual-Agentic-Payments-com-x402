@@ -377,7 +377,9 @@ describe('executarTarefa', () => {
     expect(p).toContain('Hoje é 2026-12-13 (domingo)');
     expect(p).toContain('Nunca peça ao usuário');
     expect(p).toContain('sem Markdown');
-    expect(p).toContain('Nunca estime nem invente preço');
+    expect(p).toContain('nunca invente preço');
+    expect(p).toContain('são em USDC, nunca em reais');
+    expect(p).toContain('"estacionamento" atende garagem');
   });
 
   it('pede limite de tokens explícito e avisa quando a resposta foi cortada', async () => {

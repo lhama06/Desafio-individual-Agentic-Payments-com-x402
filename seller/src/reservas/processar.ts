@@ -40,8 +40,14 @@ export async function processarReserva(
   const chave = { userId, tarefaId: pedido.tarefaId };
   const lido = (await deps.doc.send(
     new GetCommand({ TableName: deps.tabela, Key: chave, ConsistentRead: true }),
-  )) as unknown as { Item?: { ofertas?: OfertaReservavel[] } };
+  )) as unknown as { Item?: { ofertas?: OfertaReservavel[]; reservaItens?: Set<string> } };
   if (!lido.Item) return { status: 404, corpo: { erro: 'tarefa_nao_encontrada' } };
+
+  // A mesma opção (hospedagem, datas) só pode ser reservada uma vez por tarefa.
+  const chavesItens = pedido.itens.map((i) => `${i.tipo}#${i.id}#${i.checkin}#${i.checkout}`);
+  if (chavesItens.some((k) => lido.Item?.reservaItens?.has(k))) {
+    return { status: 409, corpo: { erro: 'item_ja_reservado' } };
+  }
 
   const agora = deps.agora();
   const avaliacao = avaliarReserva(pedido, lido.Item.ofertas ?? [], agora);
@@ -67,13 +73,18 @@ export async function processarReserva(
         TableName: deps.tabela,
         Key: chave,
         UpdateExpression:
-          'SET reservas = list_append(if_not_exists(reservas, :vazio), :r) ADD reservaIds :ids',
-        ConditionExpression: 'attribute_exists(userId) AND NOT contains(reservaIds, :rid)',
+          'SET reservas = list_append(if_not_exists(reservas, :vazio), :r) ADD reservaIds :ids, reservaItens :itens',
+        ConditionExpression: [
+          'attribute_exists(userId) AND NOT contains(reservaIds, :rid)',
+          ...chavesItens.map((_, i) => `NOT contains(reservaItens, :i${String(i)})`),
+        ].join(' AND '),
         ExpressionAttributeValues: {
           ':vazio': [],
           ':r': [reserva],
           ':ids': new Set([pedido.reservaId]),
           ':rid': pedido.reservaId,
+          ':itens': new Set(chavesItens),
+          ...Object.fromEntries(chavesItens.map((k, i) => [`:i${String(i)}`, k])),
         },
       }),
     );

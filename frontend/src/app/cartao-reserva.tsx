@@ -11,10 +11,11 @@ interface Props {
   tarefaId: string;
   ficha: FichaHospedagem;
   onFechar: () => void;
+  onReservado: (codigo: string) => void;
 }
 
 /** Cartão de confirmação: a reserva (simulada) só acontece pelo botão, nunca pelo chat. */
-export function CartaoReserva({ config, tarefaId, ficha, onFechar }: Props) {
+export function CartaoReserva({ config, tarefaId, ficha, onFechar, onReservado }: Props) {
   const [escopo, setEscopo] = useState<Escopo>('hospedagem');
   const [reservaId] = useState(() => crypto.randomUUID());
   const [enviando, setEnviando] = useState(false);
@@ -35,7 +36,9 @@ export function CartaoReserva({ config, tarefaId, ficha, onFechar }: Props) {
       });
       const corpo: unknown = await res.json().catch(() => null);
       if (!res.ok) throw new Error(mensagemDeErro(res.status, corpo));
-      setCodigo((corpo as { reserva: { codigo: string } }).reserva.codigo);
+      const novo = (corpo as { reserva: { codigo: string } }).reserva.codigo;
+      setCodigo(novo);
+      onReservado(novo);
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível reservar.');
     } finally {
