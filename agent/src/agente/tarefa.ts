@@ -80,9 +80,15 @@ já traga as sugestões com as compras do passo 3.
 Horário: use a hora atual informada abaixo. Hoje, só sugira sessões que ainda não começaram, contando o tempo de
 trajeto; se as sessões de hoje acabaram, diga isso e sugira amanhã. "Perto" ou "próximo" só com trajeto ou
 distância consultados. Ao comparar números (distância, preço, nota), confira qual é menor antes de afirmar.
+Saldo: os resultados trazem consultas_que_cabem_no_saldo. Só prometa ou ofereça consultas dessa lista; se uma
+consulta útil não está nela, diga que o saldo não cobre e quanto ela custa. Se a lista não está vazia, compre o
+que for útil antes de responder: nunca diga que não consultou "por falta de saldo" se a consulta cabia.
 Teto fixo: o teto não muda dentro da tarefa. Se ele não bastar ou for zero (compras desativadas), não pergunte
 orçamento em USDC nem ofereça aumentar o teto: explique que é preciso começar uma Nova tarefa com outro teto em
-Opções avançadas (ou vazio, para o sistema calcular).`;
+Opções avançadas (ou vazio, para o sistema calcular). Quem começa a Nova tarefa é o usuário, pelo botão: não
+pergunte se pode começar uma.
+Sugestões de atrações com horário ("hoje", "à noite") só depois de consultar a agenda ou a bilheteria; sem
+consulta, não diga horário nem recomende ir agora.`;
 
 /** Data de hoje no fuso de São Paulo, para o modelo converter datas em linguagem natural. */
 export function promptDoSistema(agora: Date): string {
@@ -148,6 +154,8 @@ export interface TarefaDeps {
   converse: Converse;
   /** Relógio (para a data de hoje no prompt); padrão: agora. */
   agora?: () => Date;
+  /** Preço anunciado por rota (unidades atômicas), para dizer ao modelo o que ainda cabe no saldo. */
+  precos?: Record<string, bigint>;
   modelId: string;
   sellerUrl: string;
   /** Cria o comprador x402 ligado ao orçamento da tarefa. */
@@ -210,6 +218,22 @@ export async function executarTarefa(
     }
   }
 
+  /** Consultas pagas do modo que ainda cabem no saldo, com preço: o modelo não promete o que não cabe. */
+  function cabemNoSaldo(): { rota: string; preco_usdc: string }[] | undefined {
+    if (!deps.precos || !pedido || !orcamento) return undefined;
+    const saldo = orcamento.disponivel;
+    return ROTAS_POR_MODO[pedido.modo].flatMap((rota) => {
+      const preco = deps.precos?.[rota];
+      return preco !== undefined && preco <= saldo
+        ? [{ rota, preco_usdc: atomicoParaUsdc(preco) }]
+        : [];
+    });
+  }
+  const comSaldo = (r: ToolResult): ToolResult => {
+    const cabem = cabemNoSaldo();
+    return cabem ? { ...r, consultas_que_cabem_no_saldo: cabem } : r;
+  };
+
   const gratis = async (rota: string): Promise<ToolResult> =>
     (await (await fetchImpl(`${deps.sellerUrl}${rota}`)).json()) as ToolResult;
 
@@ -217,11 +241,11 @@ export async function executarTarefa(
     switch (nome) {
       case 'registrar_pedido': {
         if (pedido && orcamento) {
-          return {
+          return comSaldo({
             erro: 'O pedido desta tarefa já foi registrado; o teto é fixo.',
             modo: pedido.modo,
             saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
-          };
+          });
         }
         const parsed = pedidoSchema.safeParse(input);
         if (!parsed.success) return { erro: 'pedido inválido', detalhes: parsed.error.issues };
@@ -236,12 +260,12 @@ export async function executarTarefa(
           abrirOrcamento(calculo, calculo.teto);
         }
         const fixado = teto ?? calculo;
-        return {
+        return comSaldo({
           ok: true,
           teto_usdc: atomicoParaUsdc(fixado.teto),
           origem_do_teto: fixado.origem,
           rotas_permitidas: ROTAS_POR_MODO[pedido.modo],
-        };
+        });
       }
       case 'listar_ofertas':
         return gratis('/ofertas');
@@ -268,11 +292,11 @@ export async function executarTarefa(
             await persistente.r.registrarOfertas(persistente.c, ofertasDaDisponibilidade(r.dados));
           }
         }
-        return {
+        return comSaldo({
           ...r,
           ...('valor' in r ? { valor: atomicoParaUsdc(r.valor) } : {}),
           saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
-        };
+        });
       }
       default:
         return { erro: `ferramenta desconhecida: ${nome}` };

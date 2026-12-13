@@ -400,4 +400,22 @@ describe('executarTarefa', () => {
     expect(r.resposta).toContain('Plano parcial…');
     expect(r.resposta).toContain('limite de tamanho');
   });
+
+  it('diz ao modelo só as consultas que ainda cabem no saldo', async () => {
+    const m = modelo([
+      { tool: 'registrar_pedido', input: guiaLocal },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { texto: 'ok' },
+    ]);
+    const precos = Object.fromEntries(
+      Object.entries(PRECOS).map(([k, v]): [string, bigint] => [k, BigInt(v)]),
+    );
+    const { d } = deps(m.converse, { tetoManual: usdcParaAtomico('0.04'), precos });
+    await executarTarefa(user('estou no aquário'), d);
+    const resultados = JSON.stringify(m.vistos.at(-1));
+    // Depois de gastar 0,03 de 0,04 sobra 0,01: só a agenda (0,01) cabe.
+    expect(resultados).toContain(
+      '"consultas_que_cabem_no_saldo":[{"rota":"/agenda/cotacoes","preco_usdc":"0.01"}]',
+    );
+  });
 });

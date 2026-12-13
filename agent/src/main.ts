@@ -40,13 +40,17 @@ function deps(): Promise<RuntimeDeps> {
     return {
       converse: (input) =>
         bedrock.send(
-          new ConverseCommand({ ...input, inferenceConfig: { maxTokens: 1200, temperature: 0.2 } }),
+          new ConverseCommand({
+            ...input,
+            inferenceConfig: { ...input.inferenceConfig, temperature: 0.2 },
+          }),
           {
             abortSignal: AbortSignal.timeout(60_000),
           },
         ),
       modelId: process.env.MODEL_ID ?? MODELO_PADRAO,
       sellerUrl,
+      precos,
       criarOrcamento: (teto, gastoAnterior) =>
         new Orcamento({
           teto,
