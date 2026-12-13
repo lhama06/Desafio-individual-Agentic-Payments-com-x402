@@ -54,6 +54,12 @@ const lista = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const texto = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 const numero = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
 
+const MODOS_TRAJETO: Record<string, string> = {
+  'a-pe': 'A pé',
+  carro: 'De carro',
+  onibus: 'De ônibus',
+};
+
 export const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 function fotos(v: unknown): Foto[] {
@@ -171,7 +177,7 @@ export function montarFichas(
         chave: `trajeto-${i}`,
         titulo: `${texto(obj(d.origem).nome) ?? '?'} → ${texto(obj(d.para).nome) ?? '?'}`,
         linhas: [
-          `${String(d.modo)}: ${String(d.duracao_min)} min, ${String(d.distancia_km)} km`,
+          `${MODOS_TRAJETO[String(d.modo)] ?? String(d.modo)}: ${String(d.duracao_min)} min, ${String(d.distancia_km)} km`,
           ...(d.horario_pico ? ['Horário de pico: trânsito mais lento'] : []),
         ],
       });

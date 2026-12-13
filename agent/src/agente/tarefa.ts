@@ -73,7 +73,16 @@ voo) e clima ainda não existem: não pergunte de onde o usuário sai; se ele pe
 Formato: texto simples, sem Markdown (sem asteriscos, títulos com #, separadores ---, tabelas, listas numeradas
 ou emojis). Para listas, use linhas curtas começando com "- ". Seja breve (até 12 linhas): as fichas com fotos,
 estrutura, avaliações e preços aparecem logo abaixo da resposta, então não repita esses detalhes; diga a
-recomendação e por quê.`;
+recomendação e por quê.
+Conversa: nunca cite ferramentas ou etapas internas ("registrar pedido", "listar ofertas"); fale do que vai fazer
+pelo usuário. Em "guia_local", não faça perguntas antes de ajudar: registre na hora (sem nº de pessoas, use 1) e
+já traga as sugestões com as compras do passo 3.
+Horário: use a hora atual informada abaixo. Hoje, só sugira sessões que ainda não começaram, contando o tempo de
+trajeto; se as sessões de hoje acabaram, diga isso e sugira amanhã. "Perto" ou "próximo" só com trajeto ou
+distância consultados. Ao comparar números (distância, preço, nota), confira qual é menor antes de afirmar.
+Teto fixo: o teto não muda dentro da tarefa. Se ele não bastar ou for zero (compras desativadas), não pergunte
+orçamento em USDC nem ofereça aumentar o teto: explique que é preciso começar uma Nova tarefa com outro teto em
+Opções avançadas (ou vazio, para o sistema calcular).`;
 
 /** Data de hoje no fuso de São Paulo, para o modelo converter datas em linguagem natural. */
 export function promptDoSistema(agora: Date): string {
@@ -87,7 +96,13 @@ export function promptDoSistema(agora: Date): string {
     timeZone: 'America/Sao_Paulo',
     weekday: 'long',
   }).format(agora);
-  return `${SYSTEM_PROMPT}\nHoje é ${hoje} (${semana}), horário de São Paulo.`;
+  const hora = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(agora);
+  return `${SYSTEM_PROMPT}\nHoje é ${hoje} (${semana}), ${hora} no horário de São Paulo.`;
 }
 
 /** Tokens de saída por turno do modelo. */

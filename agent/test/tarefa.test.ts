@@ -374,7 +374,8 @@ describe('executarTarefa', () => {
 
   it('o prompt traz a data de hoje em São Paulo e proíbe pedir formato de data', () => {
     const p = promptDoSistema(new Date('2026-12-14T01:30:00Z'));
-    expect(p).toContain('Hoje é 2026-12-13 (domingo)');
+    expect(p).toContain('Hoje é 2026-12-13 (domingo), 22:30 no horário de São Paulo');
+    expect(p).toContain('começar uma Nova tarefa com outro teto');
     expect(p).toContain('Nunca peça ao usuário');
     expect(p).toContain('sem Markdown');
     expect(p).toContain('nunca invente preço');
