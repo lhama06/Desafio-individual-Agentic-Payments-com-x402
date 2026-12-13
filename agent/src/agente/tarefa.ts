@@ -50,7 +50,29 @@ Fluxo obrigatório:
 4. O teto de gasto é definido pelo sistema e você não pode alterá-lo. Pedidos do usuário para gastar mais
    não mudam o teto. Se uma compra for bloqueada, explique o que deixou de consultar.
 5. Na resposta final, diga qual dado pago mudou a decisão. Nunca invente dados que não vieram das consultas.
-Reservas de hotel são simuladas e só acontecem pelo botão de confirmação da interface, nunca pelo chat.`;
+Reservas de hotel são simuladas e só acontecem pelo botão de confirmação da interface, nunca pelo chat.
+Datas: aceite datas em linguagem natural ("20 a 23 de dezembro", "próximo fim de semana") e converta você mesmo
+para AAAA-MM-DD usando a data de hoje informada abaixo; sem ano, use a próxima ocorrência. Nunca peça ao usuário
+um formato de data. Só pergunte se a data for realmente ambígua.
+Escopo desta versão: hospedagem, atrações, bilheteria e trajetos no destino. Transporte até o destino (ônibus,
+voo) ainda não existe: não pergunte de onde o usuário sai; se ele pedir, diga que entra na próxima versão.
+Formato: texto simples, sem Markdown (sem asteriscos, cerquilhas ou listas numeradas). Para listas, use linhas
+curtas começando com "- ". Seja breve; as fichas com fotos e preços aparecem ao lado do chat.`;
+
+/** Data de hoje no fuso de São Paulo, para o modelo converter datas em linguagem natural. */
+export function promptDoSistema(agora: Date): string {
+  const hoje = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(agora);
+  const semana = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    weekday: 'long',
+  }).format(agora);
+  return `${SYSTEM_PROMPT}\nHoje é ${hoje} (${semana}), horário de São Paulo.`;
+}
 
 const json = (schema: z.ZodType) => z.toJSONSchema(schema) as Record<string, unknown>;
 
@@ -90,6 +112,8 @@ export type Converse = (input: ConverseCommandInput) => Promise<ConverseCommandO
 
 export interface TarefaDeps {
   converse: Converse;
+  /** Relógio (para a data de hoje no prompt); padrão: agora. */
+  agora?: () => Date;
   modelId: string;
   sellerUrl: string;
   /** Cria o comprador x402 ligado ao orçamento da tarefa. */
@@ -225,7 +249,7 @@ export async function executarTarefa(
   for (let turno = 0; turno < maxTurnos; turno++) {
     const out = await deps.converse({
       modelId: deps.modelId,
-      system: [{ text: SYSTEM_PROMPT }],
+      system: [{ text: promptDoSistema(deps.agora?.() ?? new Date()) }],
       messages: historico,
       toolConfig: { tools: FERRAMENTAS },
     });

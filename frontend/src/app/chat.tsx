@@ -8,6 +8,7 @@ import { montarFichas, type Ficha, type FichaHospedagem } from '../lib/fichas';
 import { CartaoReserva } from './cartao-reserva';
 import { Fichas } from './fichas';
 import { Recibo } from './recibo';
+import { Resposta } from './resposta';
 
 interface Mensagem {
   role: 'user' | 'assistant';
@@ -107,7 +108,7 @@ export function Chat({ config }: { config: AppConfig }) {
         <ol className="mensagens">
           {mensagens.map((m, i) => (
             <li key={i} className={m.role}>
-              {m.text}
+              {m.role === 'assistant' ? <Resposta texto={m.text} /> : m.text}
             </li>
           ))}
         </ol>

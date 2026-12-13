@@ -202,3 +202,12 @@ textarea {
   color: #166534;
   font-weight: 600;
 }
+
+.resposta p {
+  margin: 0 0 0.4rem;
+}
+.resposta ul {
+  margin: 0 0 0.4rem;
+  padding-left: 1.2rem;
+  white-space: normal;
+}

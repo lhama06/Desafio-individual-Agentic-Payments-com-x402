@@ -1,7 +1,12 @@
 import type { ConverseCommandOutput, Message } from '@aws-sdk/client-bedrock-runtime';
 import { describe, expect, it } from 'vitest';
 import { calcularTeto, type Pedido } from '../src/agente/pedido.js';
-import { executarTarefa, FERRAMENTAS, type TarefaDeps } from '../src/agente/tarefa.js';
+import {
+  executarTarefa,
+  FERRAMENTAS,
+  promptDoSistema,
+  type TarefaDeps,
+} from '../src/agente/tarefa.js';
 import type { RegistroDeGasto, ResultadoCompra } from '../src/pagamento/comprador.js';
 import { criarRegistroEmMemoria } from '../src/pagamento/registro-tarefas.js';
 import { Orcamento, usdcParaAtomico } from '../src/pagamento/orcamento.js';
@@ -365,5 +370,12 @@ describe('executarTarefa', () => {
         totalBrl: 812.4,
       },
     ]);
+  });
+
+  it('o prompt traz a data de hoje em São Paulo e proíbe pedir formato de data', () => {
+    const p = promptDoSistema(new Date('2026-12-14T01:30:00Z'));
+    expect(p).toContain('Hoje é 2026-12-13 (domingo)');
+    expect(p).toContain('Nunca peça ao usuário');
+    expect(p).toContain('sem Markdown');
   });
 });
