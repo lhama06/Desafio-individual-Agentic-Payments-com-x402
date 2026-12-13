@@ -47,9 +47,11 @@ Fluxo obrigatório:
 3. O que comprar em cada modo (sempre dentro do teto):
    - dicas: pelo menos uma consulta barata que responda à pergunta: /agenda/cotacoes para o que fazer,
      /hospedagem/catalogo para onde ficar. Não compre premium.
-   - guia_local: /agenda/cotacoes ou /bilheteria/cotacoes para hoje na atração sugerida e
+   - guia_local: primeiro /agenda/cotacoes (barata) para ver as sessões de hoje; /bilheteria/cotacoes só para
+     confirmar vagas de uma sessão que ainda vai acontecer; e
      /mobilidade/tempo-de-trajeto de local_atual até ela, para dizer quanto tempo leva.
-   - planejar: /hospedagem/catalogo para filtrar; /hospedagem/disponibilidade só para até 3 finalistas;
+   - planejar: /hospedagem/catalogo para filtrar; /hospedagem/disponibilidade para 3 finalistas (numa consulta só,
+     ids separados por vírgula) escolhidos entre as que cumprem os requisitos pelas comodidades do catálogo;
      agenda ou bilheteria para as atrações pedidas; trajeto só quando muda a escolha.
    Prefira a consulta barata quando há flexibilidade e não compre a mesma consulta duas vezes.
 4. O teto de gasto é definido pelo sistema e você não pode alterá-lo. Pedidos para gastar mais não mudam o teto.
@@ -59,7 +61,9 @@ Fluxo obrigatório:
 Fidelidade aos dados: nunca invente preço, faixa de preço, distância, tempo de trajeto, vaga ou comodidade.
 Distância e tempo só se vieram de uma consulta; sem isso, não afirme proximidade ("a poucos passos").
 Some no total só itens com preço consultado; para os demais, escreva "sem preço consultado".
-Requisitos do usuário (garagem/estacionamento, piscina, pets, cozinha, ar-condicionado, wifi) são obrigatórios:
+Requisitos do usuário (garagem/estacionamento, piscina, pets, ar-condicionado, wifi, acessível) vão em
+registrar_pedido.requisitos; o sistema só deixa consultar disponibilidade de ids que os atendem
+(ids_que_atendem_requisitos vem no resultado do catálogo). São obrigatórios:
 recomende só opções cujas comodidades consultadas incluam o requisito ("estacionamento" atende garagem). Se
 nenhuma atende, diga isso e mostre a mais próxima como alternativa, deixando claro o que falta.
 Reservas de hotel são simuladas e só acontecem pelo botão Reservar das fichas detalhadas (vindas de
@@ -80,7 +84,7 @@ já traga as sugestões com as compras do passo 3.
 Horário: use a hora atual informada abaixo. Hoje, só sugira sessões que ainda não começaram, contando o tempo de
 trajeto; se as sessões de hoje acabaram, diga isso e sugira amanhã. "Perto" ou "próximo" só com trajeto ou
 distância consultados. Ao comparar números (distância, preço, nota), confira qual é menor antes de afirmar.
-Saldo: os resultados trazem consultas_que_cabem_no_saldo. Só prometa ou ofereça consultas dessa lista; se uma
+Saldo: informe o saldo exato em USDC (não diga que acabou se sobrou algo). Os resultados trazem consultas_que_cabem_no_saldo. Só prometa ou ofereça consultas dessa lista; se uma
 consulta útil não está nela, diga que o saldo não cobre e quanto ela custa. Se a lista não está vazia, compre o
 que for útil antes de responder: nunca diga que não consultou "por falta de saldo" se a consulta cabia.
 Teto fixo: o teto não muda dentro da tarefa. Se ele não bastar ou for zero (compras desativadas), não pergunte
@@ -88,7 +92,8 @@ orçamento em USDC nem ofereça aumentar o teto: explique que é preciso começa
 Opções avançadas (ou vazio, para o sistema calcular). Quem começa a Nova tarefa é o usuário, pelo botão: não
 pergunte se pode começar uma.
 Sugestões de atrações com horário ("hoje", "à noite") só depois de consultar a agenda ou a bilheteria; sem
-consulta, não diga horário nem recomende ir agora.`;
+consulta, não diga horário nem recomende ir agora. Lugares abertos e gratuitos (praia, orla, jardins) podem ser
+sugeridos sem consulta, sem citar horário; não diga que "não há nada a fazer".`;
 
 /** Data de hoje no fuso de São Paulo, para o modelo converter datas em linguagem natural. */
 export function promptDoSistema(agora: Date): string {
@@ -278,9 +283,21 @@ export async function executarTarefa(
         const parsed = consultaSchema.safeParse(input);
         if (!parsed.success) return { erro: 'consulta inválida', detalhes: parsed.error.issues };
         const { rota, parametros } = parsed.data;
+        let removidos: string[] = [];
         if (!ROTAS_POR_MODO[pedido.modo].includes(rota)) {
           bloqueiosDeModo.push({ rota, modo: pedido.modo });
           return { status: 'bloqueado', motivo: `o modo ${pedido.modo} não usa ${rota}` };
+        }
+        // Requisitos do usuário (ex.: garagem) filtram os finalistas no código, antes de pagar.
+        if (rota === '/hospedagem/disponibilidade' && pedido.requisitos?.length) {
+          const filtro = filtrarPorRequisitos(
+            String(parametros.ids ?? ''),
+            pedido.requisitos,
+            compras,
+          );
+          if ('erro' in filtro) return comSaldo({ status: 'bloqueado', motivo: filtro.erro });
+          parametros.ids = filtro.ids.join(',');
+          removidos = filtro.removidos;
         }
         const qs = new URLSearchParams(
           Object.entries(parametros).map(([k, v]): [string, string] => [k, String(v)]),
@@ -294,6 +311,12 @@ export async function executarTarefa(
         }
         return comSaldo({
           ...r,
+          ...(removidos.length ? { ids_removidos_por_nao_atender_requisitos: removidos } : {}),
+          ...(r.status === 'pago' && rota === '/hospedagem/catalogo' && pedido.requisitos?.length
+            ? {
+                ids_que_atendem_requisitos: atendemRequisitos(r.dados, pedido.requisitos),
+              }
+            : {}),
           ...('valor' in r ? { valor: atomicoParaUsdc(r.valor) } : {}),
           saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
         });
@@ -353,6 +376,50 @@ export async function executarTarefa(
       compras,
     };
   }
+}
+
+/** Ids do catálogo cujas comodidades incluem todos os requisitos. */
+export function atendemRequisitos(catalogo: unknown, requisitos: readonly string[]): string[] {
+  const itens = (catalogo as { hospedagens?: unknown } | null)?.hospedagens;
+  if (!Array.isArray(itens)) return [];
+  return itens.flatMap((h) => {
+    const { id, comodidades } = (h ?? {}) as { id?: unknown; comodidades?: unknown };
+    return typeof id === 'string' &&
+      Array.isArray(comodidades) &&
+      requisitos.every((r) => comodidades.includes(r))
+      ? [id]
+      : [];
+  });
+}
+
+/**
+ * Mantém só os ids que atendem aos requisitos segundo o catálogo já comprado nesta tarefa.
+ * Sem catálogo, ou sem nenhum id que atenda, a compra é bloqueada antes de assinar.
+ */
+export function filtrarPorRequisitos(
+  ids: string,
+  requisitos: readonly string[],
+  compras: readonly { rota: string; dados: unknown }[],
+): { ids: string[]; removidos: string[] } | { erro: string } {
+  const catalogos = compras.filter((c) => c.rota === '/hospedagem/catalogo');
+  if (!catalogos.length) {
+    return {
+      erro: `consulte /hospedagem/catalogo antes, para filtrar por: ${requisitos.join(', ')}`,
+    };
+  }
+  const validos = new Set(catalogos.flatMap((c) => atendemRequisitos(c.dados, requisitos)));
+  const pedidos = ids
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const manter = pedidos.filter((id) => validos.has(id));
+  const removidos = pedidos.filter((id) => !validos.has(id));
+  if (!manter.length) {
+    return {
+      erro: `nenhum dos ids atende a ${requisitos.join(', ')}; os que atendem: ${[...validos].join(', ') || 'nenhum'}`,
+    };
+  }
+  return { ids: manter, removidos };
 }
 
 function bigintReplacer(_k: string, v: unknown) {

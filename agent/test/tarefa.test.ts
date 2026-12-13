@@ -4,6 +4,7 @@ import { calcularTeto, type Pedido } from '../src/agente/pedido.js';
 import {
   executarTarefa,
   FERRAMENTAS,
+  filtrarPorRequisitos,
   promptDoSistema,
   type TarefaDeps,
 } from '../src/agente/tarefa.js';
@@ -417,5 +418,73 @@ describe('executarTarefa', () => {
     expect(resultados).toContain(
       '"consultas_que_cabem_no_saldo":[{"rota":"/agenda/cotacoes","preco_usdc":"0.01"}]',
     );
+  });
+
+  it('requisito de garagem: disponibilidade só dos ids do catálogo com estacionamento', async () => {
+    const catalogo = {
+      hospedagens: [
+        { id: 'perto-sem-vaga', comodidades: ['wifi'] },
+        { id: 'com-vaga', comodidades: ['wifi', 'estacionamento'] },
+      ],
+    };
+    const urls: string[] = [];
+    const m = modelo([
+      {
+        tool: 'registrar_pedido',
+        input: {
+          modo: 'planejar',
+          destino: 'santos',
+          pessoas: 4,
+          checkin: '2026-12-20',
+          checkout: '2026-12-23',
+          quer_hospedagem: true,
+          requisitos: ['estacionamento'],
+        },
+      },
+      {
+        tool: 'comprar_consulta',
+        input: {
+          rota: '/hospedagem/catalogo',
+          parametros: { destino: 'santos' },
+          motivo: 'filtrar',
+        },
+      },
+      {
+        tool: 'comprar_consulta',
+        input: {
+          rota: '/hospedagem/disponibilidade',
+          parametros: { destino: 'santos', ids: 'perto-sem-vaga,com-vaga', hospedes: 4 },
+          motivo: 'finalistas',
+        },
+      },
+      { texto: 'fim' },
+    ]);
+    const { d } = deps(m.converse);
+    const comprador = d.criarComprador;
+    d.criarComprador = (o, r) => {
+      const comprar = comprador(o, r);
+      return async (url) => {
+        urls.push(url);
+        const res = await comprar(url);
+        return res.status === 'pago' && url.includes('catalogo')
+          ? { ...res, dados: catalogo }
+          : res;
+      };
+    };
+    await executarTarefa(user('3 noites com vaga de garagem'), d);
+    expect(urls[1]).toContain('ids=com-vaga&');
+    const vistos = JSON.stringify(m.vistos.at(-1));
+    expect(vistos).toContain('"ids_que_atendem_requisitos":["com-vaga"]');
+    expect(vistos).toContain('"ids_removidos_por_nao_atender_requisitos":["perto-sem-vaga"]');
+  });
+
+  it('sem catálogo ou sem id que atenda, a disponibilidade é bloqueada antes de pagar', () => {
+    expect(filtrarPorRequisitos('a', ['estacionamento'], [])).toHaveProperty('erro');
+    const compras = [
+      { rota: '/hospedagem/catalogo', dados: { hospedagens: [{ id: 'a', comodidades: [] }] } },
+    ];
+    expect(filtrarPorRequisitos('a', ['estacionamento'], compras)).toEqual({
+      erro: 'nenhum dos ids atende a estacionamento; os que atendem: nenhum',
+    });
   });
 });

@@ -201,6 +201,8 @@ export function catalogoHospedagem(p: CatalogoParams, agora: Date, assetsUrl: st
         capacidade: h.capacidade,
         diaria_media: h.diariaBase,
         avaliacoes: { nota, total },
+        // Comodidades fixas do imóvel (para filtrar requisitos como garagem); vagas e preço final, só na disponibilidade.
+        comodidades: estrutura(h).comodidades,
         localizacao: {
           lat: h.lat,
           lon: h.lon,

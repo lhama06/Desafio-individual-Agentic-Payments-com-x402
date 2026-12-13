@@ -10,6 +10,18 @@ export type Modo = (typeof MODOS)[number];
 
 const data = z.iso.date();
 
+/** Comodidades que o seller informa no catálogo e na disponibilidade. */
+export const COMODIDADES = [
+  'ar-condicionado',
+  'wifi',
+  'estacionamento',
+  'piscina',
+  'churrasqueira',
+  'roupa-de-cama',
+  'aceita-pets',
+  'acessivel',
+] as const;
+
 export const pedidoSchema = z.object({
   modo: z
     .enum(MODOS)
@@ -25,6 +37,13 @@ export const pedidoSchema = z.object({
   /** Onde o usuário está agora (modo guia_local), id de um ponto. */
   local_atual: z.string().optional(),
   quer_hospedagem: z.boolean().default(false),
+  requisitos: z
+    .array(z.enum(COMODIDADES))
+    .max(COMODIDADES.length)
+    .optional()
+    .describe(
+      'comodidades obrigatórias que o usuário pediu (garagem/vaga = estacionamento; pet = aceita-pets)',
+    ),
   quer_atracoes: z.boolean().default(false),
 });
 
