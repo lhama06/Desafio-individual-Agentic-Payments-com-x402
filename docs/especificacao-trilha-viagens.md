@@ -303,27 +303,9 @@ O enunciado exige que o teto possa ser configurado antes da execução. Por isso
 
 ## 8. Viabilidade econômica
 
-Endpoint simulado na **Base Mainnet**: `/clima/previsao` (0,02 USDC) na **versão real**, com o plano pago da Open-Meteo, escolhido porque tem um custo de dados comercial concreto. Hipóteses: 1 USDC = US$ 1, região us-east-1, dados de 10/12/2026.
-
-**Custos do seller:**
-- Dados: Open-Meteo Professional a **US$ 99/mês** (fixo). Com cache, várias vendas usam a mesma chamada, e o custo marginal fica perto de zero dentro da cota de 5 milhões.
-- Liquidação: facilitador CDP, 1.000 liquidações grátis/mês e depois **US$ 0,001** cada (ref. 04/12/2026). O gás na Base fica a cargo do facilitador. Uma transferência de USDC na Base custa em geral menos de US$ 0,01, e o valor exato será medido nas compras da demo.
-- AWS: cerca de US$ 5/mês fixos (API Gateway, Lambda, DynamoDB, logs), mais um variável desprezível por chamada (hipótese a refinar com a calculadora da AWS).
-
-| | 1.000 vendas/mês | 50.000 vendas/mês |
-|---|---:|---:|
-| Receita (× 0,02) | US$ 20,00 | US$ 1.000,00 |
-| Dados (Open-Meteo) | US$ 99,00 | US$ 99,00 |
-| AWS fixo | US$ 5,00 | US$ 5,00 |
-| Liquidação CDP | US$ 0,00 | US$ 49,00 |
-| **Resultado** | **−US$ 84,00** | **+US$ 847,00** |
-| **Preço de equilíbrio por consulta** | **US$ 0,104** | **US$ 0,0031** |
-
-Leitura: o custo fixo do fornecedor de dados domina em volume baixo. O produto só se paga com volume, ou se o mesmo plano for dividido entre os dois endpoints de clima e o geocoding, o que a seção 2.4 já prevê. Em 50 mil vendas, a taxa de liquidação (US$ 0,001) é 5% do preço e cabe com folga.
-
-**Custos do buyer (por tarefa):** consultas compradas (teto médio de 0,10 a 0,25 USDC), inferência no Bedrock (tokens por tarefa × preço do modelo, a medir na demo) e KMS (US$ 1/mês por chave + US$ 0,03 por 10 mil assinaturas, a confirmar na página de preços).
-
-Fontes: [Tarifas CDP](https://docs.cdp.coinbase.com/x402/seller/facilitator) · [Taxas da Base](https://docs.base.org/chain/fees) · [Preços KMS](https://aws.amazon.com/kms/pricing/) · [Planos comerciais Open-Meteo](https://openmeteo.substack.com/p/api-subscriptions-for-commercial) · [Termos Open-Meteo](https://open-meteo.com/en/terms) · [IOF 3,5%](https://www.jb.com.br/editorias/2026/12/04/iof-cartao-de-credito-internacional-2026-3-5-por-cento-viagem.html).
+O estudo final usa rotas que existem e o facilitador escolhido (liquidação própria): [viabilidade.md](viabilidade.md).
+O estudo anterior, sobre `/clima/previsao` com a Open-Meteo, fica como referência para quando o clima entrar
+(próximo passo); o custo fixo de US$ 99/mês do fornecedor de clima só se paga com volume.
 
 ## 9. Escopo e cronograma (apresentação: terça, 15/12, de manhã · tudo pronto até segunda, 14/12)
 

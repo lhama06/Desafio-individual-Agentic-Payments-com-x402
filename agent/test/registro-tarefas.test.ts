@@ -125,7 +125,7 @@ describe('registro em memória', () => {
 
   it('registrarOfertas acumula as ofertas reserváveis na tarefa existente', async () => {
     const doc = docFalso([]);
-    const r = criarRegistroDynamo('tabela', doc as never);
+    const r = criarRegistroDynamo('tabela', doc);
     const oferta = {
       tipo: 'hospedagem' as const,
       id: 'h1',

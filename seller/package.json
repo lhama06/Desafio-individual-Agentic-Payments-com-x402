@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test"
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
+    "kpi": "tsx scripts/kpi.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1189.0",

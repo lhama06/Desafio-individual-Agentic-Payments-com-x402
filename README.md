@@ -124,6 +124,14 @@ A senha temporária chega por e-mail e é trocada no primeiro login.
 Se a chave da carteira já foi criada pela CLI (primeira compra), passe `--kms-key-id <KeyId>` para a stack reaproveitá-la. Senão, depois do deploy, descubra o endereço da carteira com `KMS_KEY_ID=<CarteiraKmsKeyId> npm run kms:endereco` na
 pasta `agent` e envie USDC de teste pelo faucet da Circle. A CI nunca faz deploy.
 
+## Documentos
+
+- [Especificação](docs/especificacao-trilha-viagens.md)
+- [KPI: 20 casos, agente × só barato](docs/kpi.md)
+- [Viabilidade econômica](docs/viabilidade.md)
+- [Roteiro do pitch (7 min)](docs/pitch.md)
+- [Segurança das chaves KMS](docs/seguranca-kms.md)
+
 ## Evidências
 
 ### Primeira compra x402 real (12/12/2026)

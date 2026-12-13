@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
-    "diagnostico": "tsx scripts/diagnostico.ts"
+    "diagnostico": "tsx scripts/diagnostico.ts",
+    "custo-gas": "tsx scripts/custo-gas.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-agentcore": "3.1189.0",
