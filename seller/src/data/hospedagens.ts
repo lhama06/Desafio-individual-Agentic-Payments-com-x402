@@ -265,6 +265,8 @@ function estrutura(h: HospedagemBase) {
         : { tipo: 'completa', itens: ['fogao', 'geladeira', 'micro-ondas', 'utensilios'] };
   const comodidades = COMODIDADES.filter(() => rng() > 0.45);
   return {
+    // Hotel vende um quarto família (todos no mesmo quarto); chalé, pousada e apartamento, a unidade inteira.
+    unidade: h.tipo === 'hotel' ? 'quarto família' : 'unidade inteira',
     quartos,
     camas: [
       ...(casal ? [{ tipo: 'casal', qtd: casal }] : []),

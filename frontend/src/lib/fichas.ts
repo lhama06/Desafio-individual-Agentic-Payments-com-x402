@@ -22,6 +22,7 @@ export interface FichaHospedagem {
   noites?: number;
   distancia?: { objetivo: string; metros: number; linhaReta: boolean };
   estrutura?: {
+    unidade?: string;
     quartos: number;
     banheiros: number;
     camas: string[];
@@ -96,7 +97,9 @@ function hospedagem(h: Obj, completa: boolean, sellerUrl: string): FichaHospedag
     ficha.distancia = { objetivo, metros, linhaReta: loc.distancia_tipo === 'linha-reta' };
   }
   if (numero(est.quartos) !== undefined) {
+    const unidade = texto(est.unidade);
     ficha.estrutura = {
+      ...(unidade ? { unidade } : {}),
       quartos: numero(est.quartos) ?? 0,
       banheiros: numero(est.banheiros) ?? 0,
       camas: lista(est.camas).map((c) => `${String(obj(c).qtd)} de ${String(obj(c).tipo)}`),

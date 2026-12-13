@@ -13,6 +13,8 @@ import { Resposta } from './resposta';
 interface Mensagem {
   role: 'user' | 'assistant';
   text: string;
+  /** Fichas das opções compradas nesta resposta, mostradas logo abaixo do texto. */
+  fichas?: Ficha[];
 }
 
 type Resposta = Extract<Evento, { type: 'resposta' }>;
@@ -28,7 +30,6 @@ export function Chat({ config }: { config: AppConfig }) {
   const [erro, setErro] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [teto, setTeto] = useState<Resposta['teto']>();
-  const [fichas, setFichas] = useState<Ficha[]>([]);
   const [recibo, setRecibo] = useState<ReciboEvento>();
   const [tetoManual, setTetoManual] = useState('');
   const [reservando, setReservando] = useState<FichaHospedagem>();
@@ -38,7 +39,6 @@ export function Chat({ config }: { config: AppConfig }) {
     setTarefaId(novaTarefa());
     setMensagens([]);
     setTeto(undefined);
-    setFichas([]);
     setRecibo(undefined);
     setReservando(undefined);
     setErro('');
@@ -72,7 +72,12 @@ export function Chat({ config }: { config: AppConfig }) {
           setMensagens((m) => [...m, { role: 'assistant', text: e.text }]);
           if (e.teto) setTeto(e.teto);
         } else if (e.type === 'dados') {
-          setFichas((f) => [...montarFichas(e.compras, config.sellerUrl), ...f]);
+          const novas = montarFichas(e.compras, config.sellerUrl);
+          setMensagens((m) => {
+            const ultima = m.at(-1);
+            if (ultima?.role !== 'assistant') return m;
+            return [...m.slice(0, -1), { ...ultima, fichas: [...(ultima.fichas ?? []), ...novas] }];
+          });
         } else if (e.type === 'recibo') {
           setRecibo((r) => ({
             ...e,
@@ -109,6 +114,9 @@ export function Chat({ config }: { config: AppConfig }) {
           {mensagens.map((m, i) => (
             <li key={i} className={m.role}>
               {m.role === 'assistant' ? <Resposta texto={m.text} /> : m.text}
+              {m.fichas && m.fichas.length > 0 && (
+                <Fichas fichas={m.fichas} onReservar={setReservando} />
+              )}
             </li>
           ))}
         </ol>
@@ -170,7 +178,6 @@ export function Chat({ config }: { config: AppConfig }) {
             }}
           />
         )}
-        <Fichas fichas={fichas} onReservar={setReservando} />
       </aside>
     </section>
   );

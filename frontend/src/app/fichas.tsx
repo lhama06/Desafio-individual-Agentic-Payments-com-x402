@@ -45,6 +45,7 @@ function Hospedagem({
       {f.estrutura && (
         <ul className="estrutura">
           <li>
+            {f.estrutura.unidade ? `${f.estrutura.unidade}: ` : ''}
             {f.estrutura.quartos} quarto(s), {f.estrutura.banheiros} banheiro(s)
           </li>
           <li>Camas: {f.estrutura.camas.join(', ')}</li>

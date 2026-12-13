@@ -19,11 +19,23 @@ export function trechos(linha: string): Trecho[] {
 
 const ITEM = /^\s*(?:[-*•]|\d+[.)])(?:\s+(.*))?$/;
 const TITULO = /^\s*#{1,6}\s+/;
+const SEPARADOR = /^\s*([-*_]\s*){3,}$/;
+const LINHA_TABELA = /^\s*\|.*\|\s*$/;
+const DIVISAO_TABELA = /^\s*\|?(\s*:?-{2,}:?\s*\|)+\s*:?-*:?\s*$/;
 
 export function formatarResposta(texto: string): Bloco[] {
   const blocos: Bloco[] = [];
   for (const bruta of texto.split(/\r?\n/)) {
-    const linha = bruta.replace(TITULO, '').trimEnd();
+    if (SEPARADOR.test(bruta) || DIVISAO_TABELA.test(bruta)) continue;
+    let linha = bruta.replace(TITULO, '').trimEnd();
+    // Linha de tabela vira uma linha de texto com as células separadas por " · ".
+    if (LINHA_TABELA.test(linha)) {
+      linha = linha
+        .split('|')
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .join(' · ');
+    }
     const item = ITEM.exec(linha);
     if (item) {
       const conteudo = (item[1] ?? '').trim();

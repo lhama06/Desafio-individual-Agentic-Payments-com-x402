@@ -211,3 +211,23 @@ textarea {
   padding-left: 1.2rem;
   white-space: normal;
 }
+
+/* Recibo e confirmação acompanham a rolagem em telas largas; em telas estreitas ficam no topo. */
+@media (min-width: 801px) {
+  .lateral {
+    position: sticky;
+    top: 1rem;
+    align-self: start;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+  }
+}
+@media (max-width: 800px) {
+  .lateral {
+    order: -1;
+  }
+}
+.mensagens li.assistant section {
+  margin-top: 0.75rem;
+  white-space: normal;
+}

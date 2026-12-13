@@ -377,5 +377,24 @@ describe('executarTarefa', () => {
     expect(p).toContain('Hoje é 2026-12-13 (domingo)');
     expect(p).toContain('Nunca peça ao usuário');
     expect(p).toContain('sem Markdown');
+    expect(p).toContain('Nunca estime nem invente preço');
+  });
+
+  it('pede limite de tokens explícito e avisa quando a resposta foi cortada', async () => {
+    let pedido: Parameters<TarefaDeps['converse']>[0] | undefined;
+    const converse: TarefaDeps['converse'] = (input) => {
+      pedido = input;
+      return Promise.resolve({
+        stopReason: 'max_tokens',
+        output: { message: { role: 'assistant', content: [{ text: 'Plano parcial' }] } },
+        $metadata: {},
+        metrics: undefined,
+        usage: undefined,
+      });
+    };
+    const r = await executarTarefa(user('oi'), deps(converse).d);
+    expect(pedido?.inferenceConfig?.maxTokens).toBe(3000);
+    expect(r.resposta).toContain('Plano parcial…');
+    expect(r.resposta).toContain('limite de tamanho');
   });
 });

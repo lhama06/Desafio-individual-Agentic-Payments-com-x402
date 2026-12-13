@@ -32,4 +32,21 @@ describe('formatação das respostas do agente', () => {
       { tipo: 'paragrafo', trechos: [{ negrito: false, texto: '<img src=x onerror=alert(1)>' }] },
     ]);
   });
+
+  it('tira separadores --- e transforma tabela em linhas', () => {
+    const b = formatarResposta(
+      'Resumo\n---\n| Item | Valor |\n|------|-------|\n| **Chalé** | R$ 10 |',
+    );
+    expect(b).toEqual([
+      { tipo: 'paragrafo', trechos: [{ negrito: false, texto: 'Resumo' }] },
+      { tipo: 'paragrafo', trechos: [{ negrito: false, texto: 'Item · Valor' }] },
+      {
+        tipo: 'paragrafo',
+        trechos: [
+          { negrito: true, texto: 'Chalé' },
+          { negrito: false, texto: ' · R$ 10' },
+        ],
+      },
+    ]);
+  });
 });

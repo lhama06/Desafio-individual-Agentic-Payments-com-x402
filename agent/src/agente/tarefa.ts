@@ -56,8 +56,12 @@ para AAAA-MM-DD usando a data de hoje informada abaixo; sem ano, use a próxima 
 um formato de data. Só pergunte se a data for realmente ambígua.
 Escopo desta versão: hospedagem, atrações, bilheteria e trajetos no destino. Transporte até o destino (ônibus,
 voo) ainda não existe: não pergunte de onde o usuário sai; se ele pedir, diga que entra na próxima versão.
-Formato: texto simples, sem Markdown (sem asteriscos, cerquilhas ou listas numeradas). Para listas, use linhas
-curtas começando com "- ". Seja breve; as fichas com fotos e preços aparecem ao lado do chat.`;
+Formato: texto simples, sem Markdown (sem asteriscos, títulos com #, separadores ---, tabelas, listas numeradas
+ou emojis). Para listas, use linhas curtas começando com "- ". Seja breve (até 12 linhas): as fichas com fotos,
+estrutura, avaliações e preços aparecem ao lado do chat, então não repita esses detalhes; diga a recomendação e
+por quê.
+Preços e totais: use só valores que vieram das consultas desta tarefa. Nunca estime nem invente preço ou faixa de
+preço. Some no total só itens com preço consultado; para os demais, escreva "sem preço consultado".`;
 
 /** Data de hoje no fuso de São Paulo, para o modelo converter datas em linguagem natural. */
 export function promptDoSistema(agora: Date): string {
@@ -73,6 +77,9 @@ export function promptDoSistema(agora: Date): string {
   }).format(agora);
   return `${SYSTEM_PROMPT}\nHoje é ${hoje} (${semana}), horário de São Paulo.`;
 }
+
+/** Tokens de saída por turno do modelo. */
+export const MAX_TOKENS = 3000;
 
 const json = (schema: z.ZodType) => z.toJSONSchema(schema) as Record<string, unknown>;
 
@@ -252,6 +259,8 @@ export async function executarTarefa(
       system: [{ text: promptDoSistema(deps.agora?.() ?? new Date()) }],
       messages: historico,
       toolConfig: { tools: FERRAMENTAS },
+      // Sem limite explícito o Bedrock usa um padrão baixo e a resposta final sai cortada.
+      inferenceConfig: { maxTokens: MAX_TOKENS },
     });
     const msg = out.output?.message;
     if (!msg) break;
@@ -262,7 +271,11 @@ export async function executarTarefa(
         .map((c) => c.text ?? '')
         .join('')
         .trim();
-      return fim(texto);
+      return fim(
+        out.stopReason === 'max_tokens'
+          ? `${texto}…\n(Resposta resumida pelo limite de tamanho. As opções completas estão nas fichas.)`
+          : texto,
+      );
     }
     const resultados: ContentBlock[] = [];
     for (const uso of usos) {
