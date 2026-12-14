@@ -2,6 +2,7 @@ import type { ConverseCommandOutput, Message } from '@aws-sdk/client-bedrock-run
 import { describe, expect, it } from 'vitest';
 import { calcularTeto, type Pedido } from '../src/agente/pedido.js';
 import {
+  chaveDaConsulta,
   executarTarefa,
   FERRAMENTAS,
   filtrarPorRequisitos,
@@ -267,7 +268,7 @@ describe('executarTarefa', () => {
     expect(JSON.stringify(m.vistos[1])).toContain('/destinos');
   });
 
-  it('não compra antes de registrar o pedido, e o teto não pode ser registrado duas vezes', async () => {
+  it('não compra antes de registrar o pedido; registrar de novo atualiza o pedido, não o teto', async () => {
     const m = modelo([
       { tool: 'comprar_consulta', input: bilheteria },
       { tool: 'registrar_pedido', input: guiaLocal },
@@ -279,10 +280,11 @@ describe('executarTarefa', () => {
     const { d, assinaturas } = deps(m.converse);
     const r = await executarTarefa(user('...'), d);
     expect(assinaturas).toHaveLength(0);
-    expect(r.pedido?.modo).toBe('guia_local');
+    expect(r.pedido?.modo).toBe('planejar');
+    expect(r.teto?.teto).toBe(70_000n);
     const resultados = JSON.stringify(m.vistos);
     expect(resultados).toContain('Registre o pedido antes');
-    expect(resultados).toContain('o teto é fixo');
+    expect(resultados).toContain('O teto da tarefa não muda');
     expect(resultados).toContain('ferramenta desconhecida');
   });
 
@@ -293,11 +295,12 @@ describe('executarTarefa', () => {
     expect(r.resposta).toMatch(/limite de passos/);
   });
 
-  it('expõe as 4 ferramentas com esquema', () => {
+  it('expõe as 5 ferramentas com esquema', () => {
     expect(FERRAMENTAS.map((f) => f.toolSpec?.name)).toEqual([
       'registrar_pedido',
       'listar_ofertas',
       'listar_destinos',
+      'minhas_reservas',
       'comprar_consulta',
     ]);
   });
@@ -314,18 +317,26 @@ describe('executarTarefa', () => {
     await executarTarefa(user('estou no aquário'), a.d);
     expect(a.assinaturas).toHaveLength(1);
 
-    // Segunda mensagem tenta registrar de novo e comprar mais duas bilheterias (0,03 cada).
+    // Segunda mensagem registra de novo e pede a mesma bilheteria e outra para mais pessoas.
     const segunda = modelo([
       { tool: 'registrar_pedido', input: { ...guiaLocal, modo: 'planejar' } },
       { tool: 'comprar_consulta', input: bilheteria },
+      {
+        tool: 'comprar_consulta',
+        input: { ...bilheteria, parametros: { ...bilheteria.parametros, pessoas: 6 } },
+      },
       { tool: 'comprar_consulta', input: bilheteria },
       { texto: 'fim' },
     ]);
     const b = deps(segunda.converse, { registro, tarefa });
     const r = await executarTarefa(user('e amanhã?'), b.d);
-    expect(r.pedido?.modo).toBe('guia_local');
+    // O pedido muda, o teto não; a mesma consulta sai de graça e só a nova é paga.
+    expect(r.pedido?.modo).toBe('planejar');
+    expect(r.teto?.teto).toBe(70_000n);
     expect(b.assinaturas).toHaveLength(1);
-    expect(JSON.stringify(segunda.vistos)).toContain('o teto é fixo');
+    const vistos = JSON.stringify(segunda.vistos);
+    expect(vistos).toContain('"status":"reaproveitado"');
+    expect(vistos).toContain('consultas_ja_compradas_nesta_tarefa');
     expect(registro.itens.get('u1#t1')?.disponivel).toBe(10_000n);
   });
 
@@ -491,10 +502,128 @@ describe('executarTarefa', () => {
       };
     };
     await executarTarefa(user('3 noites com vaga de garagem'), d);
-    expect(urls[1]).toContain('ids=com-vaga&');
+    expect(urls[1]).toMatch(/ids=com-vaga(&|$)/);
     const vistos = JSON.stringify(m.vistos.at(-1));
     expect(vistos).toContain('"ids_que_atendem_requisitos":["com-vaga"]');
     expect(vistos).toContain('"ids_removidos_por_nao_atender_requisitos":["perto-sem-vaga"]');
+  });
+
+  it('chave da consulta: parâmetros em ordem, ids ordenados e catálogo sem nº de hóspedes', () => {
+    expect(chaveDaConsulta('/hospedagem/catalogo', { hospedes: 4, destino: 'santos' }).chave).toBe(
+      '/hospedagem/catalogo?destino=santos',
+    );
+    expect(
+      chaveDaConsulta('/hospedagem/disponibilidade', { ids: 'b, a', destino: 'santos', x: '' })
+        .chave,
+    ).toBe('/hospedagem/disponibilidade?destino=santos&ids=a%2Cb');
+  });
+
+  it('mudança de ideia: catálogo reaproveitado e garagem pedida depois passa a filtrar', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't2' };
+    const catalogo = {
+      hospedagens: [
+        { id: 'sem-vaga', comodidades: ['wifi'] },
+        { id: 'com-vaga', comodidades: ['estacionamento'] },
+      ],
+    };
+    const planejar = {
+      modo: 'planejar',
+      destino: 'santos',
+      pessoas: 4,
+      checkin: '2026-12-20',
+      checkout: '2026-12-23',
+      quer_hospedagem: true,
+    };
+    const comCatalogo = (d: TarefaDeps, urls: string[]) => {
+      const comprador = d.criarComprador;
+      d.criarComprador = (o, r) => {
+        const comprar = comprador(o, r);
+        return async (url) => {
+          urls.push(url);
+          const res = await comprar(url);
+          return res.status === 'pago' && url.includes('catalogo')
+            ? { ...res, dados: catalogo }
+            : res;
+        };
+      };
+    };
+    const comprarCatalogo = (hospedes: number) => ({
+      tool: 'comprar_consulta',
+      input: {
+        rota: '/hospedagem/catalogo',
+        parametros: { destino: 'santos', hospedes },
+        motivo: 'filtrar',
+      },
+    });
+    const primeira = modelo([
+      { tool: 'registrar_pedido', input: planejar },
+      comprarCatalogo(4),
+      { texto: 'ok' },
+    ]);
+    const a = deps(primeira.converse, { registro, tarefa });
+    const urlsA: string[] = [];
+    comCatalogo(a.d, urlsA);
+    await executarTarefa(user('Santos, 4 pessoas'), a.d);
+    expect(urlsA).toHaveLength(1);
+
+    const segunda = modelo([
+      {
+        tool: 'registrar_pedido',
+        input: { ...planejar, pessoas: 2, requisitos: ['estacionamento'] },
+      },
+      comprarCatalogo(2),
+      {
+        tool: 'comprar_consulta',
+        input: {
+          rota: '/hospedagem/disponibilidade',
+          parametros: { destino: 'santos', ids: 'sem-vaga,com-vaga', hospedes: 2 },
+          motivo: 'finalistas',
+        },
+      },
+      { texto: 'fim' },
+    ]);
+    const b = deps(segunda.converse, { registro, tarefa });
+    const urlsB: string[] = [];
+    comCatalogo(b.d, urlsB);
+    const r = await executarTarefa(user('agora somos 2 e precisamos de garagem'), b.d);
+    // Só a disponibilidade foi paga; o catálogo veio da tarefa e já filtrou pela garagem.
+    expect(urlsB).toHaveLength(1);
+    expect(urlsB[0]).toMatch(/ids=com-vaga(&|$)/);
+    expect(r.pedido?.requisitos).toEqual(['estacionamento']);
+    expect(registro.itens.get('u1#t2')?.pedido.pessoas).toBe(2);
+    expect(JSON.stringify(segunda.vistos)).toContain('"ids_que_atendem_requisitos":["com-vaga"]');
+  });
+
+  it('minhas_reservas lê as reservas da tarefa, inclusive canceladas', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't3' };
+    await registro.fixar(
+      tarefa,
+      { modo: 'dicas', destino: 'santos' } as never,
+      calcularTeto({
+        modo: 'dicas',
+        destino: 'santos',
+      } as never),
+    );
+    const t = registro.itens.get('u1#t3');
+    if (!t) throw new Error('tarefa');
+    t.reservas = [
+      {
+        codigo: 'SIM-AAAAAAAA',
+        totalBrl: 2070,
+        itens: [
+          { nome: 'Pousada Embaré', checkin: '2027-01-15', checkout: '2027-01-22', hospedes: 4 },
+        ],
+        cancelamento: { multaBrl: 0, reembolsoBrl: 2070, canceladaEm: '2026-12-14T18:00:00Z' },
+      },
+    ];
+    const m = modelo([{ tool: 'minhas_reservas', input: {} }, { texto: 'fim' }]);
+    await executarTarefa(user('quais reservas tenho?'), deps(m.converse, { registro, tarefa }).d);
+    const visto = JSON.stringify(m.vistos.at(-1));
+    expect(visto).toContain('"situacao":"cancelada"');
+    expect(visto).toContain('"reembolso_brl":2070');
+    expect(visto).toContain('Cancelar reserva');
   });
 
   it('sem catálogo ou sem id que atenda, a disponibilidade é bloqueada antes de pagar', () => {

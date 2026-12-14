@@ -22,12 +22,32 @@ export interface ChaveTarefa {
   tarefaId: string;
 }
 
+/** Consulta paga já comprada nesta tarefa: reaproveitada de graça se pedida de novo. */
+export interface ConsultaComprada {
+  chave: string;
+  rota: string;
+  dados: unknown;
+}
+
+/** Reserva simulada gravada pelo POST /reservas (resumo para o agente responder sobre ela). */
+export interface ReservaDaTarefa {
+  codigo: string;
+  totalBrl: number;
+  itens: { nome: string; checkin: string; checkout: string; hospedes: number }[];
+  cancelamento?: { multaBrl: number; reembolsoBrl: number; canceladaEm: string };
+}
+
 export interface EstadoTarefa {
   pedido: Pedido;
   teto: CalculoTeto;
   /** Quanto ainda pode ser reservado nesta tarefa. */
   disponivel: bigint;
+  consultas?: ConsultaComprada[];
+  reservas?: ReservaDaTarefa[];
 }
+
+/** Acima disso a consulta não é guardada (o item do DynamoDB tem limite de 400 KB). */
+const MAX_CONSULTA_BYTES = 60_000;
 
 export interface RegistroTarefas {
   ler(chave: ChaveTarefa): Promise<EstadoTarefa | undefined>;
@@ -36,6 +56,10 @@ export interface RegistroTarefas {
   gasto(chave: ChaveTarefa): RegistroDeGasto;
   /** Guarda o que o agente comprou e pode ser reservado pelo botão da interface. */
   registrarOfertas(chave: ChaveTarefa, ofertas: OfertaReservavel[]): Promise<void>;
+  /** Guarda o dado comprado para não pagar de novo pela mesma consulta na tarefa. */
+  guardarConsulta(chave: ChaveTarefa, consulta: ConsultaComprada): Promise<void>;
+  /** Atualiza o pedido (pessoas, datas, requisitos...). O teto não muda. */
+  atualizarPedido(chave: ChaveTarefa, pedido: Pedido): Promise<void>;
 }
 
 /** Tarefas expiram em 30 dias (TTL), depois de servirem de recibo. */
@@ -47,10 +71,20 @@ interface Item {
   tetoOrigem: CalculoTeto['origem'];
   tetoItens: { item: string; valor: number }[];
   disponivel: number;
+  consultas?: { chave: string; rota: string; dados: string }[];
+  reservas?: ReservaDaTarefa[];
 }
 
 function paraEstado(item: Item): EstadoTarefa {
   return {
+    consultas: (item.consultas ?? []).flatMap((c) => {
+      try {
+        return [{ chave: c.chave, rota: c.rota, dados: JSON.parse(c.dados) as unknown }];
+      } catch {
+        return [];
+      }
+    }),
+    reservas: item.reservas ?? [],
     pedido: item.pedido,
     teto: {
       teto: BigInt(item.teto),
@@ -123,6 +157,33 @@ export function criarRegistroDynamo(
         }),
       );
     },
+    async guardarConsulta(chave, consulta) {
+      const dados = JSON.stringify(consulta.dados);
+      if (Buffer.byteLength(dados) > MAX_CONSULTA_BYTES) return;
+      await doc.send(
+        new UpdateCommand({
+          TableName: tabela,
+          Key: chave,
+          UpdateExpression: 'SET consultas = list_append(if_not_exists(consultas, :vazio), :c)',
+          ConditionExpression: 'attribute_exists(userId)',
+          ExpressionAttributeValues: {
+            ':vazio': [],
+            ':c': [{ chave: consulta.chave, rota: consulta.rota, dados }],
+          },
+        }),
+      );
+    },
+    async atualizarPedido(chave, pedido) {
+      await doc.send(
+        new UpdateCommand({
+          TableName: tabela,
+          Key: chave,
+          UpdateExpression: 'SET pedido = :p',
+          ConditionExpression: 'attribute_exists(userId)',
+          ExpressionAttributeValues: { ':p': pedido },
+        }),
+      );
+    },
     gasto(chave) {
       return {
         async reservar(valor) {
@@ -189,6 +250,16 @@ export function criarRegistroEmMemoria(): RegistroTarefas & {
     registrarOfertas(c, ofertas) {
       const t = itens.get(k(c));
       if (t) t.ofertas = [...(t.ofertas ?? []), ...ofertas];
+      return Promise.resolve();
+    },
+    guardarConsulta(c, consulta) {
+      const t = itens.get(k(c));
+      if (t) t.consultas = [...(t.consultas ?? []), structuredClone(consulta)];
+      return Promise.resolve();
+    },
+    atualizarPedido(c, pedido) {
+      const t = itens.get(k(c));
+      if (t) t.pedido = pedido;
       return Promise.resolve();
     },
     gasto(c) {

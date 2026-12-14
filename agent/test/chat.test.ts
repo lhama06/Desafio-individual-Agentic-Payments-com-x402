@@ -134,3 +134,23 @@ describe('CORS do chat', () => {
     );
   });
 });
+
+describe('histórico para o Converse', () => {
+  it('junta mensagens seguidas do mesmo papel e começa pelo usuário', () => {
+    const r = montarInvocacao('u1', {
+      tarefaId: '11111111-1111-4111-8111-111111111111',
+      messages: [
+        { role: 'assistant', text: 'sobra do corte' },
+        { role: 'user', text: 'oi' },
+        { role: 'assistant', text: 'plano' },
+        { role: 'assistant', text: 'Reserva SIM-1 cancelada.' },
+        { role: 'user', text: 'e agora?' },
+      ],
+    });
+    expect(r.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(r.messages[1]?.content).toEqual([
+      { text: 'plano' },
+      { text: 'Reserva SIM-1 cancelada.' },
+    ]);
+  });
+});

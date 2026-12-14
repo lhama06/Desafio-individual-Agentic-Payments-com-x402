@@ -5,7 +5,11 @@
  */
 import { z } from 'zod';
 import { findDestino } from '../data/destinos.js';
-import { disponibilidadeHospedagem } from '../data/hospedagens.js';
+import {
+  disponibilidadeHospedagem,
+  politicaCancelamento,
+  type PoliticaCancelamento,
+} from '../data/hospedagens.js';
 
 export const pedidoReservaSchema = z.object({
   tarefaId: z.uuid(),
@@ -23,6 +27,8 @@ export const pedidoReservaSchema = z.object({
     )
     .min(1)
     .max(3),
+  /** O usuário viu o aviso de que já há reserva ativa nessas datas e confirmou (ex.: 2 unidades). */
+  confirmarDatasRepetidas: z.boolean().optional(),
 });
 export type PedidoReserva = z.infer<typeof pedidoReservaSchema>;
 
@@ -46,6 +52,10 @@ export interface ItemReservado {
   checkout: string;
   hospedes: number;
   totalBrl: number;
+  /** Ausente em reservas antigas. */
+  diariaMediaBrl?: number;
+  /** Ausente em reservas antigas (antes da política estruturada). */
+  politica?: PoliticaCancelamento;
 }
 
 export type Avaliacao =
@@ -113,8 +123,93 @@ export function avaliarReserva(
       checkout: oferta.checkout,
       hospedes: oferta.hospedes,
       totalBrl: atual.preco.total,
+      diariaMediaBrl: atual.preco.diaria_media,
+      politica: atual.condicoes.politica_cancelamento,
     });
   }
   const totalBrl = itens.reduce((t, i) => t + centavos(i.totalBrl), 0) / 100;
   return { ok: true, itens, totalBrl };
+}
+
+/** Reserva gravada na tarefa (POST /reservas) e, depois, o cancelamento. */
+export interface ReservaGravada {
+  reservaId: string;
+  codigo: string;
+  itens: ItemReservado[];
+  totalBrl: number;
+  confirmadaEm: string;
+  cancelamento?: Cancelamento;
+}
+
+export interface Cancelamento {
+  canceladaEm: string;
+  horasAntesDoCheckin: number;
+  dentroDoPrazoGratis: boolean;
+  multaBrl: number;
+  reembolsoBrl: number;
+  politica: string;
+}
+
+/** Check-in às 14:00 no horário de São Paulo (as diárias seguem o fuso do destino de vitrine). */
+const inicioCheckin = (checkin: string) => Date.parse(`${checkin}T14:00:00-03:00`);
+
+/** Reservas ativas cujas datas se sobrepõem às do pedido (aviso, não bloqueio: o grupo pode querer 2 unidades). */
+export function datasRepetidas(
+  pedido: PedidoReserva,
+  reservas: readonly ReservaGravada[],
+): { codigo: string; nome: string; checkin: string; checkout: string }[] {
+  return reservas.flatMap((r) =>
+    r.cancelamento
+      ? []
+      : r.itens
+          .filter((i) => pedido.itens.some((p) => p.checkin < i.checkout && i.checkin < p.checkout))
+          .map((i) => ({
+            codigo: r.codigo,
+            nome: i.nome,
+            checkin: i.checkin,
+            checkout: i.checkout,
+          })),
+  );
+}
+
+/**
+ * Multa e reembolso pela política de cada item. Antes do prazo, grátis; depois, multa de diárias ou
+ * percentual do total; depois do check-in não dá para cancelar.
+ */
+export function calcularCancelamento(
+  reserva: ReservaGravada,
+  agora: Date,
+): { ok: true; cancelamento: Cancelamento } | { ok: false; erro: string } {
+  let multa = 0;
+  let horasMin = Infinity;
+  let gratis = true;
+  for (const item of reserva.itens) {
+    const horas = (inicioCheckin(item.checkin) - agora.getTime()) / 3_600_000;
+    if (horas <= 0) return { ok: false, erro: 'checkin_ja_passou' };
+    horasMin = Math.min(horasMin, horas);
+    // Reservas gravadas antes da política estruturada usam a política padrão.
+    const politica = item.politica ?? politicaCancelamento('');
+    if (horas < politica.gratis_ate_horas) {
+      gratis = false;
+      const m = politica.multa;
+      multa +=
+        m.tipo === 'diarias'
+          ? centavos(item.diariaMediaBrl ?? item.totalBrl) * m.quantidade
+          : Math.round((centavos(item.totalBrl) * m.valor) / 100);
+    }
+  }
+  const multaBrl = Math.min(multa, centavos(reserva.totalBrl)) / 100;
+  return {
+    ok: true,
+    cancelamento: {
+      canceladaEm: agora.toISOString(),
+      horasAntesDoCheckin: Math.floor(horasMin),
+      dentroDoPrazoGratis: gratis,
+      multaBrl,
+      reembolsoBrl: (centavos(reserva.totalBrl) - Math.round(multaBrl * 100)) / 100,
+      politica: reserva.itens
+        .map((i) => `${i.nome}: ${(i.politica ?? politicaCancelamento('')).texto}`)
+        .join('; '),
+    },
+  };
 }

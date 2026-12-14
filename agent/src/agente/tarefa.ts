@@ -9,7 +9,12 @@ import type {
 import { z } from 'zod';
 import type { RegistroDeGasto, ResultadoCompra } from '../pagamento/comprador.js';
 import type { Orcamento } from '../pagamento/orcamento.js';
-import type { ChaveTarefa, RegistroTarefas } from '../pagamento/registro-tarefas.js';
+import type {
+  ChaveTarefa,
+  ConsultaComprada,
+  RegistroTarefas,
+  ReservaDaTarefa,
+} from '../pagamento/registro-tarefas.js';
 import { atomicoParaUsdc, type Lancamento } from '../pagamento/orcamento.js';
 import {
   calcularTeto,
@@ -26,6 +31,36 @@ export const ROTAS_PAGAS = [
   '/hospedagem/catalogo',
   '/hospedagem/disponibilidade',
 ] as const;
+
+/**
+ * Chave canônica de uma consulta paga: rota + parâmetros em ordem, ids ordenados. O catálogo é
+ * comprado sem nº de hóspedes (traz a capacidade de cada opção), então mudar de 4 para 2 pessoas
+ * não exige comprar outro catálogo.
+ */
+export function chaveDaConsulta(
+  rota: string,
+  parametros: Record<string, string | number>,
+): { chave: string; parametros: Record<string, string> } {
+  const limpos: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parametros)) {
+    const valor = String(v).trim();
+    if (!valor) continue;
+    if (rota === '/hospedagem/catalogo' && k === 'hospedes') continue;
+    limpos[k] =
+      k === 'ids'
+        ? valor
+            .split(',')
+            .map((x) => x.trim())
+            .filter(Boolean)
+            .sort()
+            .join(',')
+        : valor;
+  }
+  const ordenados = Object.fromEntries(
+    Object.entries(limpos).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+  return { chave: `${rota}?${new URLSearchParams(ordenados).toString()}`, parametros: ordenados };
+}
 
 const consultaSchema = z.object({
   rota: z.enum(ROTAS_PAGAS),
@@ -53,11 +88,24 @@ Fluxo obrigatório:
    - planejar: /hospedagem/catalogo para filtrar; /hospedagem/disponibilidade para 3 finalistas (numa consulta só,
      ids separados por vírgula) escolhidos entre as que cumprem os requisitos pelas comodidades do catálogo;
      agenda ou bilheteria para as atrações pedidas; trajeto só quando muda a escolha.
-   Prefira a consulta barata quando há flexibilidade e não compre a mesma consulta duas vezes.
+   Prefira a consulta barata quando há flexibilidade. Consultas já compradas nesta tarefa
+   (consultas_ja_compradas_nesta_tarefa) saem de graça se repetidas com os mesmos parâmetros: reaproveite-as.
+   O catálogo traz a capacidade de cada opção e serve para qualquer nº de pessoas; não compre outro catálogo
+   do mesmo destino e objetivo. Compre de novo só o que depende do que mudou (ex.: disponibilidade para
+   outras datas ou outro nº de hóspedes).
+   Mudança de ideia (pessoas, datas, orçamento, requisitos como garagem ou pet, modo): chame registrar_pedido
+   de novo com o pedido completo atualizado; o teto não muda.
 4. O teto de gasto é definido pelo sistema e você não pode alterá-lo. Pedidos para gastar mais não mudam o teto.
    Se uma compra for bloqueada, diga o que deixou de consultar. Teto, gastos e saldo são em USDC, nunca em reais;
    preços de hospedagem e atrações são em reais (R$).
 5. Na resposta final, diga qual dado pago mudou a decisão.
+Todos os dados (preços, vagas, horários, trajetos) são simulados para a demonstração: nunca diga "preços reais".
+Orçamento do usuário em reais: só diga que uma opção cabe se o total consultado for menor ou igual ao orçamento;
+confira cada total antes de afirmar. Se o grupo mudar, recomende a opção que faz sentido para o novo grupo
+(ex.: 2 adultos não precisam de quarto família) e não volte a recomendar uma opção que o usuário rejeitou.
+Geografia: Argentina e Chile ficam no Hemisfério Sul (inverno de junho a setembro). Só cite como destino
+coberto o que vier de listar_destinos; outros lugares, só como conhecimento geral, deixando claro que o
+serviço ainda não os cobre.
 Fidelidade aos dados: nunca invente preço, faixa de preço, distância, tempo de trajeto, vaga ou comodidade.
 Distância e tempo só se vieram de uma consulta; sem isso, não afirme proximidade ("a poucos passos").
 Some no total só itens com preço consultado; para os demais, escreva "sem preço consultado".
@@ -68,7 +116,14 @@ recomende só opções cujas comodidades consultadas incluam o requisito ("estac
 nenhuma atende, diga isso e mostre a mais próxima como alternativa, deixando claro o que falta.
 Reservas de hotel são simuladas e só acontecem pelo botão Reservar das fichas detalhadas (vindas de
 /hospedagem/disponibilidade, opção disponível). Só mencione o botão quando essa consulta foi feita; nunca reserve
-pelo chat.
+nem cancele pelo chat. Para saber quais reservas existem, use minhas_reservas. Cancelar é pelo botão "Cancelar
+reserva" na ficha reservada: ele mostra a política, a multa (se houver) e o reembolso. Antes de recomendar
+outra opção para as mesmas datas, lembre que a reserva anterior continua ativa até ser cancelada.
+O site tem só isto: o chat, as fichas (com Ver na fonte, Reservar e, depois de reservar, Cancelar reserva), o
+recibo das consultas, o botão Nova tarefa e as Opções avançadas (teto manual). Não existe tela de histórico,
+"Minhas reservas", suporte, e-mail ou telefone: nunca indique nada fora dessa lista.
+As consultas pagas com x402 não são reembolsadas (a informação já foi entregue), nem quando uma reserva é
+cancelada.
 Datas: aceite datas em linguagem natural ("20 a 23 de dezembro", "próximo fim de semana") e converta você mesmo
 para AAAA-MM-DD usando a data de hoje informada abaixo; sem ano, use a próxima ocorrência. Nunca peça ao usuário
 um formato de data. Só pergunte se a data for realmente ambígua.
@@ -91,6 +146,11 @@ Teto fixo: o teto não muda dentro da tarefa. Se ele não bastar ou for zero (co
 orçamento em USDC nem ofereça aumentar o teto: explique que é preciso começar uma Nova tarefa com outro teto em
 Opções avançadas (ou vazio, para usar o teto padrão do sistema). Quem começa a Nova tarefa é o usuário, pelo botão: não
 pergunte se pode começar uma.
+Roteiro no destino com vários pontos: para cada trecho, diga o meio de transporte e o tempo consultado em
+/mobilidade/tempo-de-trajeto (compre o trajeto de cada trecho que for sugerir, se couber no saldo; sem consulta,
+diga "trajeto não consultado"). Com crianças ou idosos, não sugira caminhar mais de 15 minutos: prefira carro
+ou ônibus. Só sugira uma sessão que começa depois da hora de chegada. Preço de atração: mostre por pessoa e o
+total do grupo.
 Sugestões de atrações com horário ("hoje", "à noite") só depois de consultar a agenda ou a bilheteria; sem
 consulta, não diga horário nem recomende ir agora. Lugares abertos e gratuitos (praia, orla, jardins) podem ser
 sugeridos sem consulta, sem citar horário; não diga que "não há nada a fazer".`;
@@ -140,6 +200,14 @@ export const FERRAMENTAS: Tool[] = [
     toolSpec: {
       name: 'listar_destinos',
       description: 'Grátis. Destinos, pontos (praias, atrações, terminais) e atrações cobertas.',
+      inputSchema: { json: { type: 'object', properties: {} } as never },
+    },
+  },
+  {
+    toolSpec: {
+      name: 'minhas_reservas',
+      description:
+        'Grátis. Reservas simuladas desta tarefa (código, hospedagem, datas, total) e, se canceladas, multa e reembolso.',
       inputSchema: { json: { type: 'object', properties: {} } as never },
     },
   },
@@ -202,6 +270,9 @@ export async function executarTarefa(
   const historico: Message[] = [...mensagens];
   const bloqueiosDeModo: { rota: string; modo: string }[] = [];
   const compras: { rota: string; dados: unknown }[] = [];
+  // Consultas pagas já compradas nesta tarefa (mensagens anteriores e esta): reaproveitadas de graça.
+  const compradas: ConsultaComprada[] = [];
+  let reservasDaTarefa: ReservaDaTarefa[] = [];
   let pedido: Pedido | undefined;
   let teto: CalculoTeto | undefined;
   let orcamento: Orcamento | undefined;
@@ -222,6 +293,8 @@ export async function executarTarefa(
     if (estado) {
       pedido = estado.pedido;
       abrirOrcamento(estado.teto, estado.disponivel);
+      compradas.push(...(estado.consultas ?? []));
+      reservasDaTarefa = estado.reservas ?? [];
     }
   }
 
@@ -238,7 +311,13 @@ export async function executarTarefa(
   }
   const comSaldo = (r: ToolResult): ToolResult => {
     const cabem = cabemNoSaldo();
-    return cabem ? { ...r, consultas_que_cabem_no_saldo: cabem } : r;
+    return {
+      ...r,
+      ...(cabem ? { consultas_que_cabem_no_saldo: cabem } : {}),
+      ...(compradas.length
+        ? { consultas_ja_compradas_nesta_tarefa: compradas.map((c) => c.chave) }
+        : {}),
+    };
   };
 
   const gratis = async (rota: string): Promise<ToolResult> =>
@@ -247,15 +326,21 @@ export async function executarTarefa(
   async function executar(nome: string, input: unknown): Promise<ToolResult> {
     switch (nome) {
       case 'registrar_pedido': {
-        if (pedido && orcamento) {
-          return comSaldo({
-            erro: 'O pedido desta tarefa já foi registrado; o teto é fixo.',
-            modo: pedido.modo,
-            saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
-          });
-        }
         const parsed = pedidoSchema.safeParse(input);
         if (!parsed.success) return { erro: 'pedido inválido', detalhes: parsed.error.issues };
+        if (pedido && orcamento) {
+          // Mudança de ideia: o pedido (pessoas, datas, requisitos, modo) é atualizado; o teto não.
+          pedido = parsed.data;
+          if (persistente) await persistente.r.atualizarPedido(persistente.c, pedido);
+          return comSaldo({
+            ok: true,
+            pedido_atualizado: true,
+            teto_usdc: atomicoParaUsdc(orcamento.teto),
+            nota: 'O teto da tarefa não muda. Consultas já compradas com os mesmos parâmetros saem de graça.',
+            saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
+            rotas_permitidas: ROTAS_POR_MODO[pedido.modo],
+          });
+        }
         const calculo = calcularTeto(parsed.data, deps.tetoManual, deps.tetoPadrao);
         if (persistente) {
           // Escrita condicional: se outra mensagem fixou antes, vale o que já estava gravado.
@@ -278,6 +363,30 @@ export async function executarTarefa(
         return gratis('/ofertas');
       case 'listar_destinos':
         return gratis('/destinos');
+      case 'minhas_reservas': {
+        if (persistente)
+          reservasDaTarefa = (await persistente.r.ler(persistente.c))?.reservas ?? [];
+        return {
+          reservas: reservasDaTarefa.map((r) => ({
+            codigo: r.codigo,
+            itens: r.itens.map((i) => ({
+              nome: i.nome,
+              checkin: i.checkin,
+              checkout: i.checkout,
+              hospedes: i.hospedes,
+            })),
+            total_brl: r.totalBrl,
+            situacao: r.cancelamento ? 'cancelada' : 'ativa',
+            ...(r.cancelamento
+              ? {
+                  multa_brl: r.cancelamento.multaBrl,
+                  reembolso_brl: r.cancelamento.reembolsoBrl,
+                }
+              : {}),
+          })),
+          como_cancelar: 'Botão Cancelar reserva na ficha reservada (mostra multa e reembolso).',
+        };
+      }
       case 'comprar_consulta': {
         if (!pedido || !orcamento || !comprar) {
           return { erro: 'Registre o pedido antes de comprar consultas.' };
@@ -295,18 +404,35 @@ export async function executarTarefa(
           const filtro = filtrarPorRequisitos(
             String(parametros.ids ?? ''),
             pedido.requisitos,
-            compras,
+            compradas,
           );
           if ('erro' in filtro) return comSaldo({ status: 'bloqueado', motivo: filtro.erro });
           parametros.ids = filtro.ids.join(',');
           removidos = filtro.removidos;
         }
-        const qs = new URLSearchParams(
-          Object.entries(parametros).map(([k, v]): [string, string] => [k, String(v)]),
-        ).toString();
-        const r = await comprar(`${deps.sellerUrl}${rota}?${qs}`);
+        const consulta = chaveDaConsulta(rota, parametros);
+        const ja = compradas.find((c) => c.chave === consulta.chave);
+        if (ja) {
+          // Mesma consulta já paga nesta tarefa: devolve o dado sem novo pagamento.
+          compras.push({ rota, dados: ja.dados });
+          return comSaldo({
+            status: 'reaproveitado',
+            dados: ja.dados,
+            valor: '0',
+            nota: 'Já comprada nesta tarefa; nenhum novo pagamento.',
+            ...(rota === '/hospedagem/catalogo' && pedido.requisitos?.length
+              ? { ids_que_atendem_requisitos: atendemRequisitos(ja.dados, pedido.requisitos) }
+              : {}),
+            ...(removidos.length ? { ids_removidos_por_nao_atender_requisitos: removidos } : {}),
+            saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
+          });
+        }
+        const r = await comprar(`${deps.sellerUrl}${consulta.chave}`);
         if (r.status === 'pago') {
           compras.push({ rota, dados: r.dados });
+          const nova = { chave: consulta.chave, rota, dados: r.dados };
+          compradas.push(nova);
+          if (persistente) await persistente.r.guardarConsulta(persistente.c, nova);
           if (persistente && rota === '/hospedagem/disponibilidade') {
             await persistente.r.registrarOfertas(persistente.c, ofertasDaDisponibilidade(r.dados));
           }

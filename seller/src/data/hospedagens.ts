@@ -282,6 +282,30 @@ function estrutura(h: HospedagemBase) {
   };
 }
 
+/**
+ * Política de cancelamento simulada, como a de um fornecedor real: grátis até um prazo antes do
+ * check-in (14:00), depois multa. Hotel: 48 h e 1 diária; demais: 7 dias e 50% do total.
+ */
+export interface PoliticaCancelamento {
+  gratis_ate_horas: number;
+  multa: { tipo: 'diarias'; quantidade: number } | { tipo: 'percentual'; valor: number };
+  texto: string;
+}
+
+export function politicaCancelamento(tipo: string): PoliticaCancelamento {
+  return tipo === 'hotel'
+    ? {
+        gratis_ate_horas: 48,
+        multa: { tipo: 'diarias', quantidade: 1 },
+        texto: 'Grátis até 48 h antes do check-in; depois, multa de 1 diária',
+      }
+    : {
+        gratis_ate_horas: 168,
+        multa: { tipo: 'percentual', valor: 50 },
+        texto: 'Grátis até 7 dias antes do check-in; depois, multa de 50% do total',
+      };
+}
+
 export function disponibilidadeHospedagem(
   p: DisponibilidadeParams,
   agora: Date,
@@ -333,12 +357,16 @@ export function disponibilidadeHospedagem(
           pick(rng, DESTAQUES_BONS),
           pick(rng, DESTAQUES_BONS),
           pick(rng, DESTAQUES_ATENCAO),
-        ].filter((x, i, xs) => xs.indexOf(x) === i),
+        ]
+          .filter((x, i, xs) => xs.indexOf(x) === i)
+          // Avaliação não contradiz a estrutura (hotel não tem cozinha).
+          .filter((x) => !(h.tipo === 'hotel' && x === 'Cozinha bem equipada')),
       },
       condicoes: {
         checkin: '14:00',
         checkout: '11:00',
-        cancelamento: h.tipo === 'hotel' ? 'Grátis até 48 h antes' : 'Grátis até 7 dias antes',
+        cancelamento: politicaCancelamento(h.tipo).texto,
+        politica_cancelamento: politicaCancelamento(h.tipo),
       },
       fotos: fotos(h, assetsUrl, 5),
       verificado: { estrutura_completa: true, disponibilidade: true },

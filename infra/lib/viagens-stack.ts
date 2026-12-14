@@ -379,13 +379,18 @@ export class ViagensStack extends Stack {
       'Integration.Uri',
       `arn:${this.partition}:apigateway:${this.region}:lambda:path/2021-11-15/functions/${chat.functionArn}/response-streaming-invocations`,
     );
-    api.root
-      .addResource('reservas')
-      .addMethod(
-        'POST',
-        new apigateway.LambdaIntegration(reservas, { proxy: true, allowTestInvoke: false }),
-        { authorizationType: apigateway.AuthorizationType.COGNITO, authorizer: autorizador },
-      );
+    // POST /reservas e POST /reservas/cancelar: mesma Lambda, só com token Cognito (dono = sub).
+    const integracaoReservas = new apigateway.LambdaIntegration(reservas, {
+      proxy: true,
+      allowTestInvoke: false,
+    });
+    const recursoReservas = api.root.addResource('reservas');
+    for (const recurso of [recursoReservas, recursoReservas.addResource('cancelar')]) {
+      recurso.addMethod('POST', integracaoReservas, {
+        authorizationType: apigateway.AuthorizationType.COGNITO,
+        authorizer: autorizador,
+      });
+    }
     for (const [nome, tipo] of [
       ['Unauthorized', apigateway.ResponseType.UNAUTHORIZED],
       ['ClientError', apigateway.ResponseType.DEFAULT_4XX],

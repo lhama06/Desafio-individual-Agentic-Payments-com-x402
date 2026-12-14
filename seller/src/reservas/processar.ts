@@ -3,7 +3,15 @@
  * simulada com escrita condicional (o mesmo reservaId nunca é gravado duas vezes).
  */
 import { type DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { avaliarReserva, type OfertaReservavel, pedidoReservaSchema } from './reserva.js';
+import { z } from 'zod';
+import {
+  avaliarReserva,
+  calcularCancelamento,
+  datasRepetidas,
+  type OfertaReservavel,
+  pedidoReservaSchema,
+  type ReservaGravada,
+} from './reserva.js';
 
 export interface DepsReserva {
   doc: Pick<DynamoDBDocumentClient, 'send'>;
@@ -40,13 +48,25 @@ export async function processarReserva(
   const chave = { userId, tarefaId: pedido.tarefaId };
   const lido = (await deps.doc.send(
     new GetCommand({ TableName: deps.tabela, Key: chave, ConsistentRead: true }),
-  )) as unknown as { Item?: { ofertas?: OfertaReservavel[]; reservaItens?: Set<string> } };
+  )) as unknown as {
+    Item?: {
+      ofertas?: OfertaReservavel[];
+      reservaItens?: Set<string>;
+      reservas?: ReservaGravada[];
+    };
+  };
   if (!lido.Item) return { status: 404, corpo: { erro: 'tarefa_nao_encontrada' } };
 
   // A mesma opção (hospedagem, datas) só pode ser reservada uma vez por tarefa.
   const chavesItens = pedido.itens.map((i) => `${i.tipo}#${i.id}#${i.checkin}#${i.checkout}`);
   if (chavesItens.some((k) => lido.Item?.reservaItens?.has(k))) {
     return { status: 409, corpo: { erro: 'item_ja_reservado' } };
+  }
+
+  // Outra reserva ativa nas mesmas datas: avisa e pede confirmação (o grupo pode precisar de 2 unidades).
+  const repetidas = datasRepetidas(pedido, lido.Item.reservas ?? []);
+  if (repetidas.length && !pedido.confirmarDatasRepetidas) {
+    return { status: 409, corpo: { erro: 'datas_ja_reservadas', detalhes: repetidas } };
   }
 
   const agora = deps.agora();
@@ -94,6 +114,68 @@ export async function processarReserva(
   }
   console.info('reserva simulada', { tarefaId: pedido.tarefaId, codigo: reserva.codigo });
   return { status: 201, corpo: { reserva } };
+}
+
+const pedidoCancelamentoSchema = z.object({
+  tarefaId: z.uuid(),
+  codigo: z.string().regex(/^SIM-[0-9A-F]{8}$/),
+});
+
+/**
+ * Cancelamento (POST /reservas/cancelar). Só o dono: a tarefa é lida pela chave userId (do token).
+ * Calcula multa e reembolso pela política gravada na reserva e libera as datas para nova reserva.
+ * Repetir o pedido devolve o mesmo cancelamento (idempotente).
+ */
+export async function processarCancelamento(
+  deps: DepsReserva,
+  userId: string | undefined,
+  corpoBruto: string | null | undefined,
+): Promise<Resposta> {
+  if (!userId) return { status: 401, corpo: { erro: 'nao_autenticado' } };
+  let json: unknown;
+  try {
+    json = JSON.parse(corpoBruto ?? '');
+  } catch {
+    return { status: 400, corpo: { erro: 'json_invalido' } };
+  }
+  const parsed = pedidoCancelamentoSchema.safeParse(json);
+  if (!parsed.success) return { status: 400, corpo: { erro: 'pedido_invalido' } };
+  const { tarefaId, codigo } = parsed.data;
+  const chave = { userId, tarefaId };
+  const lido = (await deps.doc.send(
+    new GetCommand({ TableName: deps.tabela, Key: chave, ConsistentRead: true }),
+  )) as unknown as { Item?: { reservas?: ReservaGravada[] } };
+  const reservas = lido.Item?.reservas ?? [];
+  const indice = reservas.findIndex((r) => r.codigo === codigo);
+  const reserva = reservas[indice];
+  if (!reserva) return { status: 404, corpo: { erro: 'reserva_nao_encontrada' } };
+  if (reserva.cancelamento) {
+    return { status: 200, corpo: { codigo, cancelamento: reserva.cancelamento, repetido: true } };
+  }
+  const calculo = calcularCancelamento(reserva, deps.agora());
+  if (!calculo.ok) return { status: 409, corpo: { erro: calculo.erro } };
+  const itens = reserva.itens.map((i) => `${i.tipo}#${i.id}#${i.checkin}#${i.checkout}`);
+  const caminho = `reservas[${String(indice)}]`;
+  try {
+    await deps.doc.send(
+      new UpdateCommand({
+        TableName: deps.tabela,
+        Key: chave,
+        UpdateExpression: `SET ${caminho}.cancelamento = :c DELETE reservaItens :itens`,
+        ConditionExpression: `${caminho}.codigo = :cod AND attribute_not_exists(${caminho}.cancelamento)`,
+        ExpressionAttributeValues: {
+          ':c': calculo.cancelamento,
+          ':cod': codigo,
+          ':itens': new Set(itens),
+        },
+      }),
+    );
+  } catch (e) {
+    if (condicaoFalhou(e)) return { status: 409, corpo: { erro: 'cancelamento_concorrente' } };
+    throw e;
+  }
+  console.info('reserva cancelada', { tarefaId, codigo });
+  return { status: 200, corpo: { codigo, cancelamento: calculo.cancelamento } };
 }
 
 /**

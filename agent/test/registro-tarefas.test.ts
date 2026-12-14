@@ -110,6 +110,46 @@ describe('registro de tarefas no DynamoDB', () => {
   });
 });
 
+describe('consultas e pedido da tarefa no DynamoDB', () => {
+  it('guarda a consulta comprada como texto, devolve-a na leitura e atualiza só o pedido', async () => {
+    const doc = docFalso([
+      () => ({}),
+      () => ({}),
+      () => ({
+        Item: {
+          ...item,
+          consultas: [
+            { chave: '/x?a=1', rota: '/x', dados: '{"ok":true}' },
+            { chave: '/y', rota: '/y', dados: 'quebrado' },
+          ],
+          reservas: [{ codigo: 'SIM-1', totalBrl: 10, itens: [] }],
+        },
+      }),
+    ]);
+    const r = criarRegistroDynamo('tarefas', doc);
+    await r.guardarConsulta(chave, { chave: '/x?a=1', rota: '/x', dados: { ok: true } });
+    await r.atualizarPedido(chave, pedido);
+    expect(doc.comandos[0]?.input).toMatchObject({
+      UpdateExpression: 'SET consultas = list_append(if_not_exists(consultas, :vazio), :c)',
+      ExpressionAttributeValues: { ':c': [{ chave: '/x?a=1', rota: '/x', dados: '{"ok":true}' }] },
+    });
+    expect(doc.comandos[1]?.input).toMatchObject({ UpdateExpression: 'SET pedido = :p' });
+    const estado = await r.ler(chave);
+    expect(estado?.consultas).toEqual([{ chave: '/x?a=1', rota: '/x', dados: { ok: true } }]);
+    expect(estado?.reservas).toHaveLength(1);
+  });
+
+  it('não guarda consulta grande demais para o item', async () => {
+    const doc = docFalso([]);
+    await criarRegistroDynamo('tarefas', doc).guardarConsulta(chave, {
+      chave: '/z',
+      rota: '/z',
+      dados: 'x'.repeat(70_000),
+    });
+    expect(doc.comandos).toHaveLength(0);
+  });
+});
+
 describe('registro em memória', () => {
   it('mesmas regras: teto fixo, saldo atravessa chamadas', async () => {
     const r = criarRegistroEmMemoria();

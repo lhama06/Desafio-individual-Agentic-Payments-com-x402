@@ -1,16 +1,27 @@
+import { useState } from 'react';
 import { brl, type Ficha, type FichaHospedagem } from '../lib/fichas';
+
+/** Reserva simulada feita a partir de uma ficha. */
+export interface EstadoReserva {
+  codigo: string;
+  cancelada?: boolean;
+}
 
 const metros = (m: number) => (m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1)} km`);
 
 function Hospedagem({
   f,
   onReservar,
+  onCancelar,
   reservada,
 }: {
   f: FichaHospedagem;
   onReservar?: ((f: FichaHospedagem) => void) | undefined;
-  reservada?: string | undefined;
+  onCancelar?: ((f: FichaHospedagem, codigo: string) => Promise<void>) | undefined;
+  reservada?: EstadoReserva | undefined;
 }) {
+  const [confirmando, setConfirmando] = useState(false);
+  const [cancelando, setCancelando] = useState(false);
   return (
     <article className={`ficha ${f.disponivel === false ? 'indisponivel' : ''}`}>
       {f.fotos.length > 0 && (
@@ -72,8 +83,48 @@ function Hospedagem({
             Ver na fonte ↗
           </a>
         )}
-        {reservada ? (
-          <span className="sucesso">Reservado · {reservada}</span>
+        {reservada?.cancelada ? (
+          <span>Cancelada · {reservada.codigo}</span>
+        ) : reservada ? (
+          <>
+            <span className="sucesso">Reservado · {reservada.codigo}</span>
+            {onCancelar && !confirmando && (
+              <button
+                className="secundario"
+                onClick={() => {
+                  setConfirmando(true);
+                }}
+              >
+                Cancelar reserva
+              </button>
+            )}
+            {onCancelar && confirmando && (
+              <span className="confirmar-cancelamento">
+                {f.condicoes ? `${f.condicoes.cancelamento}. ` : ''}Confirmar o cancelamento?{' '}
+                <button
+                  disabled={cancelando}
+                  onClick={() => {
+                    setCancelando(true);
+                    void onCancelar(f, reservada.codigo).finally(() => {
+                      setCancelando(false);
+                      setConfirmando(false);
+                    });
+                  }}
+                >
+                  {cancelando ? 'Cancelando…' : 'Sim, cancelar'}
+                </button>{' '}
+                <button
+                  className="secundario"
+                  disabled={cancelando}
+                  onClick={() => {
+                    setConfirmando(false);
+                  }}
+                >
+                  Manter
+                </button>
+              </span>
+            )}
+          </>
         ) : (
           f.reservavel &&
           onReservar && (
@@ -94,12 +145,14 @@ function Hospedagem({
 export function Fichas({
   fichas,
   onReservar,
+  onCancelar,
   reservadas = {},
 }: {
   fichas: Ficha[];
   onReservar?: (f: FichaHospedagem) => void;
-  /** Chave da ficha → código da reserva simulada já confirmada. */
-  reservadas?: Record<string, string>;
+  onCancelar?: (f: FichaHospedagem, codigo: string) => Promise<void>;
+  /** Chave da ficha → reserva simulada já confirmada (ou cancelada). */
+  reservadas?: Record<string, EstadoReserva>;
 }) {
   if (fichas.length === 0) return null;
   return (
@@ -107,7 +160,13 @@ export function Fichas({
       <h2>Opções</h2>
       {fichas.map((f) =>
         f.tipo === 'hospedagem' ? (
-          <Hospedagem key={f.chave} f={f} onReservar={onReservar} reservada={reservadas[f.chave]} />
+          <Hospedagem
+            key={f.chave}
+            f={f}
+            onReservar={onReservar}
+            onCancelar={onCancelar}
+            reservada={reservadas[f.chave]}
+          />
         ) : (
           <article key={f.chave} className="ficha">
             <h3>{f.titulo}</h3>

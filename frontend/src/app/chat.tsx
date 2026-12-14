@@ -5,8 +5,14 @@ import { useRef, useState } from 'react';
 import type { AppConfig } from '../lib/config';
 import { lerEventos, type Evento } from '../lib/eventos';
 import { montarFichas, ordenarPelaResposta, type Ficha, type FichaHospedagem } from '../lib/fichas';
+import {
+  type Cancelamento,
+  mensagemDeErro,
+  textoDaReserva,
+  textoDoCancelamento,
+} from '../lib/reserva';
 import { CartaoReserva } from './cartao-reserva';
-import { Fichas } from './fichas';
+import { type EstadoReserva, Fichas } from './fichas';
 import { Recibo } from './recibo';
 import { Resposta } from './resposta';
 
@@ -33,7 +39,7 @@ export function Chat({ config }: { config: AppConfig }) {
   const [recibo, setRecibo] = useState<ReciboEvento>();
   const [tetoManual, setTetoManual] = useState('');
   const [reservando, setReservando] = useState<FichaHospedagem>();
-  const [reservadas, setReservadas] = useState<Record<string, string>>({});
+  const [reservadas, setReservadas] = useState<Record<string, EstadoReserva>>({});
   const fim = useRef<HTMLDivElement>(null);
 
   function reiniciar() {
@@ -44,6 +50,31 @@ export function Chat({ config }: { config: AppConfig }) {
     setReservando(undefined);
     setReservadas({});
     setErro('');
+  }
+
+  /** Cancela pela API (só o dono) e conta no chat a multa, o reembolso e o que não volta. */
+  async function cancelar(ficha: FichaHospedagem, codigo: string) {
+    setErro('');
+    try {
+      const token = (await fetchAuthSession()).tokens?.idToken?.toString();
+      if (!token) throw new Error('Sessão expirada. Entre de novo.');
+      const res = await fetch(`${config.apiUrl}/reservas/cancelar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tarefaId, codigo }),
+      });
+      const corpo: unknown = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(mensagemDeErro(res.status, corpo));
+      const { cancelamento } = corpo as { cancelamento: Cancelamento };
+      setReservadas((r) => ({ ...r, [ficha.chave]: { codigo, cancelada: true } }));
+      setMensagens((m) => [
+        ...m,
+        { role: 'assistant', text: textoDoCancelamento(codigo, ficha.nome, cancelamento) },
+      ]);
+      fim.current?.scrollIntoView({ behavior: 'smooth' });
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível cancelar.');
+    }
   }
 
   async function enviar() {
@@ -118,7 +149,12 @@ export function Chat({ config }: { config: AppConfig }) {
             <li key={i} className={m.role}>
               {m.role === 'assistant' ? <Resposta texto={m.text} /> : m.text}
               {m.fichas && m.fichas.length > 0 && (
-                <Fichas fichas={m.fichas} onReservar={setReservando} reservadas={reservadas} />
+                <Fichas
+                  fichas={m.fichas}
+                  onReservar={setReservando}
+                  onCancelar={cancelar}
+                  reservadas={reservadas}
+                />
               )}
             </li>
           ))}
@@ -185,8 +221,12 @@ export function Chat({ config }: { config: AppConfig }) {
             onFechar={() => {
               setReservando(undefined);
             }}
-            onReservado={(codigo) => {
-              setReservadas((r) => ({ ...r, [reservando.chave]: codigo }));
+            onReservado={(codigo, totalBrl) => {
+              setReservadas((r) => ({ ...r, [reservando.chave]: { codigo } }));
+              setMensagens((m) => [
+                ...m,
+                { role: 'assistant', text: textoDaReserva(codigo, reservando, totalBrl) },
+              ]);
             }}
           />
         )}

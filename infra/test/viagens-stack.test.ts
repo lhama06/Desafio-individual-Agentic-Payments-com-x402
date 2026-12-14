@@ -143,7 +143,7 @@ describe('ViagensStack', () => {
       t.findResources('AWS::ApiGateway::Method') as Record<string, Recurso>,
     );
     const post = metodos.filter((m) => m.Properties.HttpMethod === 'POST');
-    expect(post).toHaveLength(2);
+    expect(post).toHaveLength(3); // /chat, /reservas e /reservas/cancelar
     for (const m of post) expect(m.Properties.AuthorizationType).toBe('COGNITO_USER_POOLS');
     for (const m of metodos.filter((x) => x.Properties.AuthorizationType === 'NONE')) {
       expect(['GET', 'OPTIONS']).toContain(m.Properties.HttpMethod);
@@ -251,6 +251,11 @@ describe('ViagensStack', () => {
       HttpMethod: 'POST',
       AuthorizationType: 'COGNITO_USER_POOLS',
       ResourceId: Match.objectLike({ Ref: Match.stringLikeRegexp('Apireservas') }),
+    });
+    t.hasResourceProperties('AWS::ApiGateway::Method', {
+      HttpMethod: 'POST',
+      AuthorizationType: 'COGNITO_USER_POOLS',
+      ResourceId: Match.objectLike({ Ref: Match.stringLikeRegexp('Apireservascancelar') }),
     });
     t.hasResourceProperties('AWS::IAM::Policy', {
       PolicyDocument: {

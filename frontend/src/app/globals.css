@@ -239,3 +239,18 @@ textarea {
   gap: 0.75rem;
   margin-top: 0.5rem;
 }
+
+.aviso {
+  border: 1px solid #d9a400;
+  background: #fff8e1;
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.confirmar-cancelamento {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}

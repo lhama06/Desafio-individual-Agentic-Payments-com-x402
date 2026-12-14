@@ -81,10 +81,15 @@ export function lerCorpo(event: EventoApi): CorpoChat | null {
 
 /** Corpo enviado ao AgentCore Runtime (contrato de `runtime.ts`). */
 export function montarInvocacao(userId: string, corpo: CorpoChat) {
-  const messages: Message[] = corpo.messages.map((m) => ({
-    role: m.role,
-    content: [{ text: m.text }],
-  }));
+  // O Converse exige papéis alternados começando pelo usuário. Avisos da interface (reserva,
+  // cancelamento) chegam como mensagens seguidas do assistente: são juntados numa só.
+  const messages: Message[] = [];
+  for (const m of corpo.messages) {
+    const anterior = messages.at(-1);
+    if (!anterior && m.role !== 'user') continue;
+    if (anterior?.role === m.role) anterior.content?.push({ text: m.text });
+    else messages.push({ role: m.role, content: [{ text: m.text }] });
+  }
   return {
     userId,
     tarefaId: corpo.tarefaId,

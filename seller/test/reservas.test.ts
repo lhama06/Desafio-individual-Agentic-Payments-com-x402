@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { findDestino } from '../src/data/destinos.js';
 import { disponibilidadeHospedagem, listarHospedagens } from '../src/data/hospedagens.js';
-import { processarReserva } from '../src/reservas/processar.js';
-import { avaliarReserva, type OfertaReservavel } from '../src/reservas/reserva.js';
+import { processarCancelamento, processarReserva } from '../src/reservas/processar.js';
+import {
+  avaliarReserva,
+  calcularCancelamento,
+  type OfertaReservavel,
+  type ReservaGravada,
+} from '../src/reservas/reserva.js';
 
 const AGORA = new Date('2026-12-13T12:00:00Z');
 const TAREFA = '11111111-1111-4111-8111-111111111111';
@@ -157,6 +162,110 @@ describe('processarReserva', () => {
     const r = await processarReserva(deps(doc), 'u1', JSON.stringify(pedido(o)));
     expect(r).toEqual({ status: 409, corpo: { erro: 'item_ja_reservado' } });
     expect(doc.comandos).toHaveLength(1);
+  });
+});
+
+/** Reserva gravada a partir da avaliação real (com política e diária). */
+function reservaGravada(): ReservaGravada {
+  const o = ofertaDisponivel();
+  const a = avaliarReserva(pedido(o), [o], AGORA);
+  if (!a.ok) throw new Error('avaliação');
+  return {
+    reservaId: RESERVA,
+    codigo: 'SIM-22222222',
+    itens: a.itens,
+    totalBrl: a.totalBrl,
+    confirmadaEm: AGORA.toISOString(),
+  };
+}
+
+describe('datas repetidas', () => {
+  it('outra reserva ativa nas mesmas datas pede confirmação, e com ela a reserva segue', async () => {
+    const o = ofertaDisponivel();
+    const outra = { ...reservaGravada(), codigo: 'SIM-AAAAAAAA', reservaId: TAREFA };
+    outra.itens = outra.itens.map((i) => ({ ...i, id: 'outra', nome: 'Outra pousada' }));
+    const doc = docFalso([() => ({ Item: { ofertas: [o], reservas: [outra] } })]);
+    const r = await processarReserva(deps(doc), 'u1', JSON.stringify(pedido(o)));
+    expect(r.status).toBe(409);
+    expect(r.corpo).toMatchObject({
+      erro: 'datas_ja_reservadas',
+      detalhes: [{ codigo: 'SIM-AAAAAAAA', nome: 'Outra pousada' }],
+    });
+    const doc2 = docFalso([() => ({ Item: { ofertas: [o], reservas: [outra] } }), () => ({})]);
+    const ok = await processarReserva(
+      deps(doc2),
+      'u1',
+      JSON.stringify({ ...pedido(o), confirmarDatasRepetidas: true }),
+    );
+    expect(ok.status).toBe(201);
+  });
+
+  it('reserva cancelada não conta como datas repetidas', async () => {
+    const o = ofertaDisponivel();
+    const cancelada = { ...reservaGravada(), cancelamento: {} as never };
+    const doc = docFalso([() => ({ Item: { ofertas: [o], reservas: [cancelada] } }), () => ({})]);
+    expect((await processarReserva(deps(doc), 'u1', JSON.stringify(pedido(o)))).status).toBe(201);
+  });
+});
+
+describe('cancelamento', () => {
+  it('dentro do prazo: sem multa e reembolso total', () => {
+    const r = reservaGravada();
+    const c = calcularCancelamento(r, AGORA);
+    expect(c).toMatchObject({
+      ok: true,
+      cancelamento: { dentroDoPrazoGratis: true, multaBrl: 0, reembolsoBrl: r.totalBrl },
+    });
+  });
+
+  it('fora do prazo: multa pela política e reembolso do resto; depois do check-in, não cancela', () => {
+    const r = reservaGravada();
+    const item = r.itens[0];
+    if (!item?.politica) throw new Error('política');
+    const vespera = new Date('2027-01-14T17:00:00Z'); // 1 dia antes do check-in (14:00 BRT)
+    const c = calcularCancelamento(r, vespera);
+    if (!c.ok) throw new Error(c.erro);
+    const m = item.politica.multa;
+    const esperada =
+      m.tipo === 'diarias'
+        ? (item.diariaMediaBrl ?? 0) * m.quantidade
+        : Math.round(r.totalBrl * m.valor) / 100;
+    expect(c.cancelamento.dentroDoPrazoGratis).toBe(false);
+    expect(c.cancelamento.multaBrl).toBeCloseTo(esperada, 2);
+    expect(c.cancelamento.reembolsoBrl).toBeCloseTo(r.totalBrl - esperada, 2);
+    expect(c.cancelamento.politica).toContain('multa');
+    expect(calcularCancelamento(r, new Date('2027-01-16T12:00:00Z'))).toEqual({
+      ok: false,
+      erro: 'checkin_ja_passou',
+    });
+  });
+
+  it('só acha a reserva na tarefa do próprio usuário, grava uma vez e libera as datas', async () => {
+    const r = reservaGravada();
+    const corpo = JSON.stringify({ tarefaId: TAREFA, codigo: r.codigo });
+    expect((await processarCancelamento(deps(docFalso([])), undefined, corpo)).status).toBe(401);
+    const vazio = docFalso([() => ({})]);
+    expect((await processarCancelamento(deps(vazio), 'outro', corpo)).status).toBe(404);
+    expect(vazio.comandos[0]?.input).toMatchObject({ Key: { userId: 'outro', tarefaId: TAREFA } });
+
+    const doc = docFalso([() => ({ Item: { reservas: [r] } }), () => ({})]);
+    const ok = await processarCancelamento(deps(doc), 'u1', corpo);
+    expect(ok).toMatchObject({
+      status: 200,
+      corpo: { codigo: r.codigo, cancelamento: { multaBrl: 0 } },
+    });
+    expect(doc.comandos[1]?.input).toMatchObject({
+      UpdateExpression: 'SET reservas[0].cancelamento = :c DELETE reservaItens :itens',
+      ConditionExpression:
+        'reservas[0].codigo = :cod AND attribute_not_exists(reservas[0].cancelamento)',
+    });
+
+    // Repetir devolve o mesmo cancelamento sem gravar de novo.
+    const c = ok.corpo.cancelamento;
+    const doc2 = docFalso([() => ({ Item: { reservas: [{ ...r, cancelamento: c }] } })]);
+    const de_novo = await processarCancelamento(deps(doc2), 'u1', corpo);
+    expect(de_novo).toMatchObject({ status: 200, corpo: { repetido: true, cancelamento: c } });
+    expect(doc2.comandos).toHaveLength(1);
   });
 });
 

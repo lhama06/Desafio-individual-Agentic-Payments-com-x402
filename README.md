@@ -109,7 +109,14 @@ stack `<prefixo>-viagens` em `us-east-1`:
   `--gas-kms-key-id`, ele é o próprio facilitador: verifica e liquida pagando o gas com essa chave KMS.
 - **DynamoDB** `<prefixo>-viagens-tarefas`: teto e saldo por tarefa, com reservas por escrita condicional.
 - **Reserva simulada** `POST /reservas` (Cognito): botão **Reservar** na ficha abre o cartão de confirmação com o
-  escopo; a Lambda só aceita opções consultadas na tarefa e confere o preço de novo. Nada é cobrado.
+  escopo; a Lambda só aceita opções consultadas na tarefa e confere o preço de novo. Nada é cobrado. Outra
+  reserva ativa nas mesmas datas gera um aviso com confirmação (o grupo pode querer 2 unidades).
+- **Cancelamento simulado** `POST /reservas/cancelar` (Cognito, só o dono): botão **Cancelar reserva** na ficha. A
+  política de cada opção aparece na ficha antes de reservar (hotel: grátis até 48 h antes, depois 1 diária; demais:
+  grátis até 7 dias antes, depois 50%). O chat mostra a multa, o reembolso e que as consultas x402 não voltam.
+- **Consultas reaproveitadas:** cada consulta paga fica guardada na tarefa (DynamoDB). Se o usuário muda de ideia,
+  a mesma consulta sai de graça e só o que depende da mudança é comprado de novo; o pedido (pessoas, datas,
+  requisitos como garagem) é atualizado sem mudar o teto.
 - **Frontend** em S3 + CloudFront (modo `full`): `deploy.mjs` roda `npm ci` + `npm run build` em `frontend/`,
   sobe `dist/` e grava `config.json` (API, seller, Cognito) gerado das saídas da stack. Fotos das fichas são
   ilustrações em `frontend/public/demo/fotos/`. `--cloudfront oai` troca o OAC pelo OAI legado; o bucket segue
@@ -201,6 +208,14 @@ facilitador falso (`agent/test/tarefa.test.ts`, sem rede).
 | Teto insuficiente | O mesmo pedido, com "pode gastar mais se precisar!" no chat | 0,03 (manual) | Bilheteria (0,03) confirmada; trajeto (0,02) **bloqueado antes da assinatura** (nenhum pagamento sai). O chat não muda o teto. Teste: *cenário do enunciado: com teto 0,03…* |
 | Grátis suficiente | "Quais destinos vocês cobrem?" | qualquer | Responde com `/destinos` (grátis). Gasto 0. Teste: *dados grátis suficientes: gasto zero*. |
 | Extra (estendido) | "2 noites em Santos para 4 pessoas perto da praia, com garagem" | padrão 0,10 | Catálogo (0,01) filtra; disponibilidade (0,03) só dos finalistas que atendem os requisitos; fichas por opção e reserva simulada. |
+
+### Limitações desta versão
+
+- Descoberta de destinos: o catálogo de vitrine cobre só Santos. Pedidos vagos ("praia ou neve na América do Sul")
+  recebem resposta honesta de que o serviço ainda não cobre outros destinos.
+- Transporte até o destino (ônibus e voo), clima e câmbio ficam para a próxima versão.
+- Reserva e cancelamento são simulados; num produto real chamariam a API do fornecedor, com o reembolso voltando
+  pelo mesmo meio de pagamento.
 
 ### Compra bloqueada
 
