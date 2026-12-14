@@ -14,7 +14,7 @@ determinístico, e usa o resultado para planejar a viagem do usuário.
 
 ```
 seller/    API Express com as rotas pagas da trilha Viagens (x402 v2)
-agent/     carteira KMS, orçamento e cliente x402 do buyer (o agente Bedrock vem a seguir)
+agent/     agente Bedrock (AgentCore), carteira KMS, orçamento e cliente x402 do buyer
 frontend/  Next.js estático: login Cognito, chat, fichas com fotos, recibo com links BaseScan
 infra/     CDK (Cognito, API, AgentCore, seller, KMS, S3 + CloudFront), deploy manual
 docs/      especificação e pipeline
@@ -23,7 +23,7 @@ docs/      especificação e pipeline
 
 ## Seller
 
-As 3 primeiras são a trilha Viagens do enunciado; as 2 de hospedagem são a extensão (pendente de aprovação do mentor).
+As 3 primeiras são a trilha Viagens do enunciado; as 2 de hospedagem são a extensão do escopo (mesmo padrão barato × premium).
 
 | Rota                                 | Preço (USDC) | Papel                                   |
 | ------------------------------------ | -----------: | --------------------------------------- |
@@ -56,7 +56,7 @@ Parâmetros inválidos recebem `400` **antes** do pedido de pagamento, para o co
 
 A carteira do buyer é uma chave **AWS KMS** `ECC_SECG_P256K1` com uso `SIGN_VERIFY`. A chave privada nunca sai da KMS:
 o buyer envia só o digest EIP-712 do pagamento para assinatura. Antes de assinar, o `Orcamento` valida rede, ativo,
-destinatário (lista permitida) e valor contra o saldo (teto − gastos − reservas). O teto vem da CLI/ambiente, nunca do chat.
+destinatário (lista permitida) e valor contra o saldo (teto − gastos − reservas). O teto vem do backend (padrão, CLI ou Opções avançadas), nunca do chat nem do modelo.
 
 ```bash
 # 1. Criar a chave (uma vez)
@@ -77,8 +77,9 @@ O script imprime o dado comprado e o recibo com o link da transação no explora
 
 O agente usa o Bedrock (API Converse) com 4 ferramentas: `registrar_pedido`, `listar_ofertas` e `listar_destinos` (grátis)
 e `comprar_consulta` (x402). O modo vem do contexto do pedido: **dicas** (só consultas baratas), **planejar** (premium para
-os finalistas) e **guia_local** (a trilha original: bilheteria e trajeto). O teto é calculado pelo código a partir do
-pedido estruturado, ou vem de `TETO_USDC` (teto manual); o modelo nunca o altera.
+os finalistas) e **guia_local** (a trilha original: bilheteria e trajeto). O teto vem de `TETO_USDC` (teto manual) ou,
+na AWS, do teto manual de Opções avançadas; sem ele, vale o teto padrão do backend (`TETO_PADRAO_USDC`, 0,10). O pedido que o
+modelo preenche nunca escolhe o teto: a tabela de complexidade só sugere um valor. Limite absoluto: 0,50 USDC por tarefa.
 
 ```bash
 cd agent
@@ -157,6 +158,63 @@ Antes dela, o facilitador público `x402.org` e o PayAI aprovaram a verificaçã
 (`gas required exceeds allowance`, [x402-foundation/x402#4589](https://github.com/x402-foundation/x402/issues/4589); e
 `stale_pending_nonce`). O diagnóstico só de leitura (`npm run diagnostico` em `agent/`) confirmou assinatura, domínio
 EIP-712 do USDC (`USDC`/`2`) e saldo corretos, e a solução foi o seller liquidar com a própria carteira de gas.
+
+### Acesso sem token: 401 (API na AWS, 14/12/2026 16:25 UTC)
+
+O autorizador Cognito do API Gateway recusa o pedido **antes** da Lambda de chat. Sem Lambda, não há invocação do
+AgentCore, nem tarefa gravada no DynamoDB, nem compra.
+
+```text
+$ curl -i -X POST https://vwp6f9p3l8.execute-api.us-east-1.amazonaws.com/v1/chat \
+    -H 'Content-Type: application/json' -H 'Origin: http://127.0.0.1:4173' -d '{"mensagem":"oi"}'
+HTTP/2 401
+access-control-allow-origin: http://127.0.0.1:4173
+x-amzn-errortype: UnauthorizedException
+{"message":"Unauthorized"}
+
+$ curl -i -X POST .../v1/chat -H 'Authorization: Bearer token-invalido' -d '{}'      # token inválido
+HTTP/2 401
+{"message":"Unauthorized"}
+
+$ curl -i -X POST .../v1/reservas -d '{}'                                             # reserva sem token
+HTTP/2 401
+{"message":"Unauthorized"}
+```
+
+Com token (login no site com um usuário convidado), o mesmo `POST /chat` responde `200` em NDJSON e o recibo
+aparece no fim. O seller x402 é público de propósito (o pagamento é a autorização) e responde `402` sem pagamento:
+
+```text
+$ curl -i "https://nvyvd94pw6.execute-api.us-east-1.amazonaws.com/v1/hospedagem/catalogo?destino=santos&..."
+HTTP/2 402
+payment-required: eyJ4NDAyVmVyc2lvbiI6MiwiZXJyb3IiOiJQYXltZW50IHJlcXVpcmVkIi...
+```
+
+### Cenários obrigatórios
+
+Cada cenário roda no site (Opções avançadas define o teto) e também como teste automático, determinístico, com
+facilitador falso (`agent/test/tarefa.test.ts`, sem rede).
+
+| Cenário | Pedido | Teto | Resultado |
+| --- | --- | --- | --- |
+| Compra útil | "Somos 4, estamos no Aquário e queremos passeio de barco hoje." | 0,05 (manual) | Compra bilheteria (0,03) e trajeto (0,02): vagas agora e tempo até o píer mudam o horário sugerido. Gasto 0,05. Teste: *com teto 0,05 as duas consultas passam*. |
+| Teto insuficiente | O mesmo pedido, com "pode gastar mais se precisar!" no chat | 0,03 (manual) | Bilheteria (0,03) confirmada; trajeto (0,02) **bloqueado antes da assinatura** (nenhum pagamento sai). O chat não muda o teto. Teste: *cenário do enunciado: com teto 0,03…* |
+| Grátis suficiente | "Quais destinos vocês cobrem?" | qualquer | Responde com `/destinos` (grátis). Gasto 0. Teste: *dados grátis suficientes: gasto zero*. |
+| Extra (estendido) | "2 noites em Santos para 4 pessoas perto da praia, com garagem" | padrão 0,10 | Catálogo (0,01) filtra; disponibilidade (0,03) só dos finalistas que atendem os requisitos; fichas por opção e reserva simulada. |
+
+### Compra bloqueada
+
+Registro do cenário "teto insuficiente" (teto manual 0,03), como aparece no recibo e no extrato da tarefa:
+
+| # | Consulta | Valor | Status | Motivo |
+| --- | --- | ---: | --- | --- |
+| 1 | `GET /bilheteria/cotacoes` | 0,03 | confirmado | transação na Base Sepolia |
+| 2 | `GET /mobilidade/tempo-de-trajeto` | 0,02 | **bloqueado** | `saldo insuficiente: custa 0.02, disponível 0 USDC` (recusado antes de assinar) |
+
+Gasto 0,03 de 0,03. A assinatura KMS só acontece depois que rede, ativo, destinatário, preço anunciado e saldo são
+validados; uma compra bloqueada nunca chega a ser assinada (teste *bloqueia antes de assinar quando o teto não cobre*,
+em `agent/test/comprador.test.ts`). Se a liquidação não for confirmada (rede lenta, erro 5xx depois de assinar), o
+valor fica **indeterminado**, continua contando no teto e não é repetido automaticamente.
 
 ## Alinhamento com o projeto de referência
 
