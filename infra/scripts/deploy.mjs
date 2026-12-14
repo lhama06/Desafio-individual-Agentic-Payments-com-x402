@@ -1,6 +1,6 @@
 // Deploy MANUAL em um comando, no padrão do projeto de referência (a CI nunca faz deploy).
 // Uso (na pasta infra):
-//   npm run deploy -- --account 123456789012 --pay-to 0x... [--profile desafio-2] [--prefix paulo-antonio] [--mode full|backend]
+//   npm run deploy -- --account 123456789012 --pay-to 0x... [--profile desafio-2] [--prefix paulo-antonio] [--mode full|backend] [--cloudfront oac|oai]
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -10,7 +10,7 @@ const infra = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const raiz = resolve(infra, '..');
 const REGIAO = 'us-east-1';
 const USO =
-  'Uso: npm run deploy -- --account CONTA --pay-to 0xCARTEIRA [--profile desafio-2] [--prefix paulo-antonio] [--mode full|backend] [--kms-key-id UUID] [--gas-kms-key-id UUID]';
+  'Uso: npm run deploy -- --account CONTA --pay-to 0xCARTEIRA [--profile desafio-2] [--prefix paulo-antonio] [--mode full|backend] [--kms-key-id UUID] [--gas-kms-key-id UUID] [--cloudfront oac|oai]';
 
 const args = process.argv.slice(2).filter((v) => v !== '--');
 const opcoes = {};
@@ -24,6 +24,7 @@ for (let i = 0; i < args.length; i += 2) {
       '--pay-to',
       '--kms-key-id',
       '--gas-kms-key-id',
+      '--cloudfront',
     ].includes(args[i]) ||
     !args[i + 1]
   ) {
@@ -36,6 +37,9 @@ const perfil = opcoes.profile ?? 'desafio-2';
 const prefixo = opcoes.prefix ?? 'paulo-antonio';
 const modo = opcoes.mode ?? 'full';
 const payTo = opcoes['pay-to'];
+const acessoCloudFront = opcoes.cloudfront ?? 'oac';
+if (!['oac', 'oai'].includes(acessoCloudFront))
+  throw new Error('--cloudfront deve ser oac ou oai.');
 if (!/^\d{12}$/.test(conta ?? ''))
   throw new Error('Informe --account com a conta esperada (12 dígitos).');
 if (!/^0x[0-9a-fA-F]{40}$/.test(payTo ?? ''))
@@ -129,6 +133,8 @@ npmRun(
     `kmsKeyId=${kmsKeyId}`,
     '--context',
     `gasKmsKeyId=${gasKmsKeyId}`,
+    '--context',
+    `cloudfrontAccess=${acessoCloudFront}`,
     '--outputs-file',
     arquivoSaidas,
     '--require-approval',
@@ -172,9 +178,9 @@ console.log('Endereço da carteira: na pasta agent, KMS_KEY_ID=<id acima> npm ru
 // 4. Frontend (somente no modo full e quando a pasta existir).
 const bucket = `${prefixo}-viagens-${conta}-${REGIAO}`;
 const site = resolve(frontend, 'dist');
+// Interface local (plano B também no modo full): o Next serve frontend/public/config.json (fora do Git).
+if (existsSync(frontend)) copyFileSync(config, resolve(frontend, 'public', 'config.json'));
 if (somenteBackend || !existsSync(site)) {
-  // Interface local: o Next serve frontend/public/config.json (fora do Git).
-  if (existsSync(frontend)) copyFileSync(config, resolve(frontend, 'public', 'config.json'));
   console.log(
     'Backend publicado. Interface local: cd frontend; npm ci; npm run dev e abra http://127.0.0.1:4173 (CORS liberado só para ela).',
   );

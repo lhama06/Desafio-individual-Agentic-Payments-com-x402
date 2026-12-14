@@ -121,3 +121,16 @@ describe('eventos do runtime', () => {
     await expect(coletar(eventosDoRuntime(partes('x'.repeat(20)), 10))).rejects.toThrow('limite');
   });
 });
+
+describe('CORS do chat', () => {
+  it('devolve a origem pedida só se estiver na lista', async () => {
+    const { origemPermitida, origemDoEvento } = await import('../src/chat/nucleo.js');
+    const lista = 'https://d1.cloudfront.net,http://127.0.0.1:4173';
+    expect(origemPermitida(lista, 'http://127.0.0.1:4173')).toBe('http://127.0.0.1:4173');
+    expect(origemPermitida(lista, 'https://mal.example')).toBe('https://d1.cloudfront.net');
+    expect(origemPermitida(undefined, 'x')).toBe('');
+    expect(origemDoEvento({ headers: { origin: 'https://d1.cloudfront.net' } })).toBe(
+      'https://d1.cloudfront.net',
+    );
+  });
+});

@@ -41,6 +41,11 @@ export interface ViagensStackProps extends StackProps {
   payTo: string;
   /** Só backend: sem S3/CloudFront; CORS liberado apenas para a interface local. */
   somenteBackend?: boolean;
+  /**
+   * Como o CloudFront lê o bucket privado: OAC (padrão, recomendado) ou OAI (legado), para contas
+   * cuja SCP nega `cloudfront:CreateOriginAccessControl`. Nos dois casos o bucket continua privado.
+   */
+  acessoCloudFront?: 'oac' | 'oai';
   /** Id de uma chave KMS secp256k1 já criada (ex.: a da primeira compra). Sem ele, a stack cria uma. */
   carteiraKmsKeyId?: string;
   /** Id da chave KMS da carteira de gas: com ela o seller é o próprio facilitador. */
@@ -58,6 +63,8 @@ export class ViagensStack extends Stack {
 
     // Frontend privado (S3 + CloudFront com OAC), como pede o enunciado.
     let origemFrontend = ORIGEM_LOCAL;
+    // Origens aceitas no CORS: o CloudFront (modo full) e sempre a interface local, plano B da demo.
+    let origensFrontend = [ORIGEM_LOCAL];
     if (!props.somenteBackend) {
       const bucket = new s3.Bucket(this, 'FrontendBucket', {
         bucketName: `${prefixo}-viagens-${this.account}-${this.region}`,
@@ -72,7 +79,10 @@ export class ViagensStack extends Stack {
         defaultRootObject: 'index.html',
         priceClass: cloudfront.PriceClass.PRICE_CLASS_100,
         defaultBehavior: {
-          origin: origins.S3BucketOrigin.withOriginAccessControl(bucket),
+          origin:
+            props.acessoCloudFront === 'oai'
+              ? origins.S3BucketOrigin.withOriginAccessIdentity(bucket)
+              : origins.S3BucketOrigin.withOriginAccessControl(bucket),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
@@ -81,6 +91,7 @@ export class ViagensStack extends Stack {
         },
       });
       origemFrontend = `https://${distribuicao.distributionDomainName}`;
+      origensFrontend = [origemFrontend, ORIGEM_LOCAL];
       new CfnOutput(this, 'FrontendBucketName', { value: bucket.bucketName });
       new CfnOutput(this, 'DistributionId', { value: distribuicao.distributionId });
     }
@@ -271,7 +282,7 @@ export class ViagensStack extends Stack {
       timeout: Duration.seconds(120),
       memorySize: 256,
       environment: {
-        FRONTEND_ORIGIN: origemFrontend,
+        FRONTEND_ORIGIN: origensFrontend.join(','),
         AGENT_RUNTIME_ARN: runtime.attrAgentRuntimeArn,
       },
     });
@@ -295,7 +306,7 @@ export class ViagensStack extends Stack {
       logGroup: reservasLogs,
       timeout: Duration.seconds(10),
       memorySize: 256,
-      environment: { FRONTEND_ORIGIN: origemFrontend, TAREFAS_TABLE: tarefas.tableName },
+      environment: { FRONTEND_ORIGIN: origensFrontend.join(','), TAREFAS_TABLE: tarefas.tableName },
     });
 
     // Cognito só por convite (sem auto-cadastro).
@@ -339,7 +350,7 @@ export class ViagensStack extends Stack {
         dataTraceEnabled: false,
       },
       defaultCorsPreflightOptions: {
-        allowOrigins: [origemFrontend],
+        allowOrigins: origensFrontend,
         allowMethods: ['POST', 'OPTIONS'],
         allowHeaders: ['Authorization', 'Content-Type'],
         maxAge: Duration.minutes(10),

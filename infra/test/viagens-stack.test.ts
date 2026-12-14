@@ -165,6 +165,33 @@ describe('ViagensStack', () => {
     t.resourceCountIs('AWS::CloudFront::OriginAccessControl', 1);
   });
 
+  it('com --cloudfront oai usa OAI (bucket continua privado) e aceita CloudFront e a interface local', () => {
+    const o = Template.fromStack(
+      new ViagensStack(new App(), 'Oai', {
+        prefixo: 'teste-paulo',
+        payTo: PAY_TO,
+        acessoCloudFront: 'oai',
+        codigo: codigoFalso(),
+        synthesizer: sintetizador('teste-paulo'),
+        env: { account: '111111111111', region: 'us-east-1' },
+      }),
+    );
+    o.resourceCountIs('AWS::CloudFront::OriginAccessControl', 0);
+    o.resourceCountIs('AWS::CloudFront::CloudFrontOriginAccessIdentity', 1);
+    o.hasResourceProperties('AWS::S3::Bucket', {
+      PublicAccessBlockConfiguration: Match.objectLike({ RestrictPublicBuckets: true }),
+    });
+    o.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: {
+        Variables: Match.objectLike({
+          FRONTEND_ORIGIN: {
+            'Fn::Join': ['', Match.arrayWith([Match.stringLikeRegexp('127\\.0\\.0\\.1:4173$')])],
+          },
+        }),
+      },
+    });
+  });
+
   it('modo só backend não cria S3/CloudFront e libera CORS só para a interface local', () => {
     const b = template(true);
     b.resourceCountIs('AWS::CloudFront::Distribution', 0);

@@ -22,6 +22,7 @@ new ViagensStack(app, `${prefixo}-viagens`, {
   carteiraKmsKeyId: typeof kmsKeyId === 'string' && kmsKeyId.length > 0 ? kmsKeyId : undefined,
   gasKmsKeyId: typeof gasKmsKeyId === 'string' && gasKmsKeyId.length > 0 ? gasKmsKeyId : undefined,
   somenteBackend: app.node.tryGetContext('backendOnly') === 'true',
+  acessoCloudFront: app.node.tryGetContext('cloudfrontAccess') === 'oai' ? 'oai' : 'oac',
   codigo: {
     seller: resolve(raiz, 'seller/build/lambda'),
     runtime: resolve(raiz, 'agent/build/runtime'),

@@ -95,3 +95,15 @@ export async function processarReserva(
   console.info('reserva simulada', { tarefaId: pedido.tarefaId, codigo: reserva.codigo });
   return { status: 201, corpo: { reserva } };
 }
+
+/**
+ * CORS: devolve a origem do pedido só se ela estiver na lista `FRONTEND_ORIGIN` (separada por
+ * vírgula, ex.: CloudFront e a interface local). Fora da lista, devolve a primeira (o navegador bloqueia).
+ */
+export function origemPermitida(lista: string | undefined, pedida: string | undefined): string {
+  const origens = (lista ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return pedida && origens.includes(pedida) ? pedida : (origens[0] ?? '');
+}

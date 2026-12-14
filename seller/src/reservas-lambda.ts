@@ -5,7 +5,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
-import { processarReserva } from './reservas/processar.js';
+import { origemPermitida, processarReserva } from './reservas/processar.js';
 
 const doc = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
@@ -26,7 +26,11 @@ export const handler = async (event: APIGatewayProxyEvent): Promise<APIGatewayPr
     statusCode: r.status,
     headers: {
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': process.env.FRONTEND_ORIGIN ?? '',
+      'Access-Control-Allow-Origin': origemPermitida(
+        process.env.FRONTEND_ORIGIN,
+        event.headers.origin ?? event.headers.Origin,
+      ),
+      Vary: 'Origin',
     },
     body: JSON.stringify(r.corpo),
   };

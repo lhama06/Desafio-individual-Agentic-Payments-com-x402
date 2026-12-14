@@ -11,6 +11,8 @@ import {
   eventosDoRuntime,
   lerCorpo,
   montarInvocacao,
+  origemDoEvento,
+  origemPermitida,
   sessaoDoRuntime,
   usuarioDoEvento,
 } from './chat/nucleo.js';
@@ -26,15 +28,18 @@ declare const awslambda: {
 };
 
 const runtime = new BedrockAgentCoreClient({ maxAttempts: 1 });
-const headers = {
-  'Content-Type': 'application/x-ndjson',
-  'Cache-Control': 'no-store',
-  'Access-Control-Allow-Origin': process.env.FRONTEND_ORIGIN ?? '',
-  Vary: 'Origin',
-};
 
 export const handler = awslambda.streamifyResponse(async (event, original) => {
   let stream: Saida | undefined;
+  const headers = {
+    'Content-Type': 'application/x-ndjson',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': origemPermitida(
+      process.env.FRONTEND_ORIGIN,
+      origemDoEvento(event),
+    ),
+    Vary: 'Origin',
+  };
   const abrir = (statusCode: number) =>
     (stream ??= awslambda.HttpResponseStream.from(original, { statusCode, headers }));
   const emitir = (statusCode: number, valor: unknown) => {

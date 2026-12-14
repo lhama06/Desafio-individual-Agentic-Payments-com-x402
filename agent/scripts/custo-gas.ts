@@ -11,7 +11,9 @@ import { baseSepolia } from 'viem/chains';
 const args = process.argv.slice(2);
 const i = args.indexOf('--eth-usd');
 const ethUsd = i >= 0 ? Number(args[i + 1]) : 3000;
-const hashes = args.filter((a, j) => /^0x[0-9a-fA-F]{64}$/.test(a) && j !== i + 1) as Hex[];
+const hashes = args.filter(
+  (a, j) => /^0x[0-9a-fA-F]{64}$/.test(a) && (i < 0 || j !== i + 1),
+) as Hex[];
 if (!hashes.length || !Number.isFinite(ethUsd)) {
   console.error('Uso: npm run custo-gas -- 0xHASH [0xHASH ...] [--eth-usd 3000]');
   process.exit(1);

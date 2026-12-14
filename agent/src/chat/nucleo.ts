@@ -40,8 +40,26 @@ export type CorpoChat = z.infer<typeof corpoChatSchema>;
 
 interface EventoApi {
   body?: string | null;
+  headers?: Record<string, string | undefined> | null;
   isBase64Encoded?: boolean;
   requestContext?: { authorizer?: { claims?: Record<string, unknown> } };
+}
+
+/**
+ * CORS: devolve a origem do pedido só se ela estiver na lista `FRONTEND_ORIGIN` (separada por
+ * vírgula, ex.: CloudFront e a interface local). Fora da lista, devolve a primeira (o navegador bloqueia).
+ */
+export function origemPermitida(lista: string | undefined, pedida: string | undefined): string {
+  const origens = (lista ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return pedida && origens.includes(pedida) ? pedida : (origens[0] ?? '');
+}
+
+export function origemDoEvento(event: EventoApi): string | undefined {
+  const h = event.headers ?? {};
+  return h.origin ?? h.Origin;
 }
 
 /** Usuário vem só do `sub` já validado pelo autorizador Cognito do API Gateway. */

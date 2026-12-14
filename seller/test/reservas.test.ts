@@ -159,3 +159,12 @@ describe('processarReserva', () => {
     expect(doc.comandos).toHaveLength(1);
   });
 });
+
+describe('CORS das reservas', () => {
+  it('devolve a origem pedida só se estiver na lista', async () => {
+    const { origemPermitida } = await import('../src/reservas/processar.js');
+    const lista = 'https://d1.cloudfront.net,http://127.0.0.1:4173';
+    expect(origemPermitida(lista, 'http://127.0.0.1:4173')).toBe('http://127.0.0.1:4173');
+    expect(origemPermitida(lista, undefined)).toBe('https://d1.cloudfront.net');
+  });
+});
