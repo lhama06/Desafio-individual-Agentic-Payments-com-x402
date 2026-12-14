@@ -111,7 +111,13 @@ stack `<prefixo>-viagens` em `us-east-1`:
   escopo; a Lambda só aceita opções consultadas na tarefa e confere o preço de novo. Nada é cobrado.
 - **Frontend** em S3 + CloudFront (modo `full`): `deploy.mjs` roda `npm ci` + `npm run build` em `frontend/`,
   sobe `dist/` e grava `config.json` (API, seller, Cognito) gerado das saídas da stack. Fotos das fichas são
-  ilustrações em `frontend/public/demo/fotos/`.
+  ilustrações em `frontend/public/demo/fotos/`. `--cloudfront oai` troca o OAC pelo OAI legado; o bucket segue
+  privado nos dois casos.
+- **Na conta da AWS Academy usada na demo, o CloudFront está bloqueado.** A SCP da organização (`p-cwpx03lm`) nega
+  `cloudfront:CreateOriginAccessControl` e também o caminho com OAI (testado em 14/12; o CloudFormation desfez tudo
+  e o backend ficou intacto). Por isso a demo usa `--mode backend` com a interface local em
+  `http://127.0.0.1:4173`, como no projeto de referência. O S3 + CloudFront continua na IaC e sobe com `--mode full`
+  numa conta sem esse bloqueio. A API aceita as duas origens (CloudFront e local).
 
 Usuário de teste (Cognito só por convite):
 
