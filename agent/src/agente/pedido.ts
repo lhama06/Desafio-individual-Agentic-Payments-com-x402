@@ -73,14 +73,22 @@ const INCREMENTOS = {
 export interface CalculoTeto {
   teto: bigint;
   itens: { item: string; valor: bigint }[];
-  origem: 'calculado' | 'manual';
+  origem: 'calculado' | 'manual' | 'padrao';
+  /** Com teto padrão: o valor que a tabela de complexidade sugeriria (só informativo). */
+  sugerido?: bigint;
 }
 
 /**
- * Teto da tarefa. Se houver teto manual (Opções avançadas/CLI), ele vale; senão o código calcula
- * pela complexidade do pedido. Nunca passa de 0,50 USDC.
+ * Teto da tarefa. Se houver teto manual (Opções avançadas/CLI), ele vale. Senão vale o teto padrão
+ * do backend: como o pedido é preenchido pelo modelo, nada que ele preencha escolhe o teto
+ * (enunciado). A tabela de complexidade só gera uma sugestão informativa. Nunca passa de 0,50 USDC.
+ * Sem teto padrão (KPI e testes), vale o cálculo pela tabela.
  */
-export function calcularTeto(pedido: Pedido, tetoManual?: bigint): CalculoTeto {
+export function calcularTeto(
+  pedido: Pedido,
+  tetoManual?: bigint,
+  tetoPadrao?: bigint,
+): CalculoTeto {
   if (tetoManual !== undefined) {
     if (tetoManual < 0n || tetoManual > LIMITE_ABSOLUTO) {
       throw new Error('Teto manual fora do intervalo de 0 a 0,50 USDC');
@@ -103,5 +111,17 @@ export function calcularTeto(pedido: Pedido, tetoManual?: bigint): CalculoTeto {
     if (atracoes || hospedagem) itens.push({ item: 'trajetos', valor: INCREMENTOS.trajetos });
   }
   const soma = itens.reduce((t, i) => t + i.valor, 0n);
-  return { teto: soma > LIMITE_ABSOLUTO ? LIMITE_ABSOLUTO : soma, itens, origem: 'calculado' };
+  const calculado = soma > LIMITE_ABSOLUTO ? LIMITE_ABSOLUTO : soma;
+  if (tetoPadrao !== undefined) {
+    if (tetoPadrao < 0n || tetoPadrao > LIMITE_ABSOLUTO) {
+      throw new Error('Teto padrão fora do intervalo de 0 a 0,50 USDC');
+    }
+    return {
+      teto: tetoPadrao,
+      itens: [{ item: 'teto padrão do sistema', valor: tetoPadrao }],
+      origem: 'padrao',
+      sugerido: calculado,
+    };
+  }
+  return { teto: calculado, itens, origem: 'calculado' };
 }

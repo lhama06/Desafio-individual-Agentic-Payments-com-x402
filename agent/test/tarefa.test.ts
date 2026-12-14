@@ -166,6 +166,25 @@ describe('calcularTeto', () => {
     expect(calcularTeto(base, 30_000n)).toMatchObject({ teto: 30_000n, origem: 'manual' });
     expect(() => calcularTeto(base, 600_000n)).toThrow(/0,50/);
   });
+
+  it('com teto padrão, nada que o modelo preencha no pedido muda o teto', () => {
+    const padrao = 100_000n;
+    const completo: Pedido = {
+      ...base,
+      modo: 'planejar',
+      quer_hospedagem: true,
+      quer_atracoes: true,
+    };
+    const pedidos: Pedido[] = [base, { ...base, modo: 'guia_local' }, completo];
+    for (const p of pedidos) {
+      expect(calcularTeto(p, undefined, padrao)).toMatchObject({ teto: padrao, origem: 'padrao' });
+    }
+    // A tabela de complexidade vira só sugestão informativa.
+    expect(calcularTeto(completo, undefined, padrao).sugerido).toBe(110_000n);
+    // O teto manual continua valendo sobre o padrão.
+    expect(calcularTeto(base, 30_000n, padrao)).toMatchObject({ teto: 30_000n, origem: 'manual' });
+    expect(() => calcularTeto(base, undefined, 600_000n)).toThrow(/0,50/);
+  });
 });
 
 describe('executarTarefa', () => {

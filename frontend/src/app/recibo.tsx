@@ -1,5 +1,11 @@
 import { saldoNaoUsado, type Evento } from '../lib/eventos';
 
+const ORIGEM_DO_TETO: Record<string, string> = {
+  manual: 'manual',
+  padrao: 'padrão do sistema',
+  calculado: 'calculado',
+};
+
 type ReciboEvento = Extract<Evento, { type: 'recibo' }>;
 type Teto = Extract<Evento, { type: 'resposta' }>['teto'];
 
@@ -23,8 +29,7 @@ export function Recibo({ teto, recibo }: { teto: Teto; recibo: ReciboEvento | un
       <h2>Recibo</h2>
       {teto && (
         <p>
-          Teto: <strong>{teto.usdc} USDC</strong> (
-          {teto.origem === 'manual' ? 'manual' : 'calculado'}:{' '}
+          Teto: <strong>{teto.usdc} USDC</strong> ({ORIGEM_DO_TETO[teto.origem] ?? teto.origem}:{' '}
           {teto.itens.map((i) => `${i.item} ${i.usdc}`).join(' + ')})
         </p>
       )}

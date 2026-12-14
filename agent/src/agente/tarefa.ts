@@ -89,7 +89,7 @@ consulta útil não está nela, diga que o saldo não cobre e quanto ela custa. 
 que for útil antes de responder: nunca diga que não consultou "por falta de saldo" se a consulta cabia.
 Teto fixo: o teto não muda dentro da tarefa. Se ele não bastar ou for zero (compras desativadas), não pergunte
 orçamento em USDC nem ofereça aumentar o teto: explique que é preciso começar uma Nova tarefa com outro teto em
-Opções avançadas (ou vazio, para o sistema calcular). Quem começa a Nova tarefa é o usuário, pelo botão: não
+Opções avançadas (ou vazio, para usar o teto padrão do sistema). Quem começa a Nova tarefa é o usuário, pelo botão: não
 pergunte se pode começar uma.
 Sugestões de atrações com horário ("hoje", "à noite") só depois de consultar a agenda ou a bilheteria; sem
 consulta, não diga horário nem recomende ir agora. Lugares abertos e gratuitos (praia, orla, jardins) podem ser
@@ -173,8 +173,10 @@ export interface TarefaDeps {
   /** Registro persistente do teto (DynamoDB). Com ele, o teto vale para a tarefa inteira. */
   registro?: RegistroTarefas;
   tarefa?: ChaveTarefa;
-  /** Teto manual de Opções avançadas/CLI. Ausente = calculado pela complexidade. */
+  /** Teto manual de Opções avançadas/CLI. Ausente = teto padrão (ou tabela, sem padrão). */
   tetoManual?: bigint;
+  /** Teto padrão do backend (TETO_PADRAO_USDC), independente do que o modelo preenche. */
+  tetoPadrao?: bigint;
   fetchImpl?: typeof fetch;
   maxTurnos?: number;
 }
@@ -254,7 +256,7 @@ export async function executarTarefa(
         }
         const parsed = pedidoSchema.safeParse(input);
         if (!parsed.success) return { erro: 'pedido inválido', detalhes: parsed.error.issues };
-        const calculo = calcularTeto(parsed.data, deps.tetoManual);
+        const calculo = calcularTeto(parsed.data, deps.tetoManual, deps.tetoPadrao);
         if (persistente) {
           // Escrita condicional: se outra mensagem fixou antes, vale o que já estava gravado.
           const estado = await persistente.r.fixar(persistente.c, parsed.data, calculo);

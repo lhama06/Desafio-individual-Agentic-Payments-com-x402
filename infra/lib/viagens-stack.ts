@@ -251,6 +251,7 @@ export class ViagensStack extends Stack {
       lifecycleConfiguration: { idleRuntimeSessionTimeout: 60, maxLifetime: 900 },
       environmentVariables: {
         MODEL_ID: `us.${MODELO}`,
+        TETO_PADRAO_USDC: '0.10',
         KMS_KEY_ID: carteira.keyId,
         SELLER_URL: sellerUrl,
         SELLER_PAY_TO: payTo,

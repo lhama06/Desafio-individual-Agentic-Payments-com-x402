@@ -101,24 +101,50 @@ export function criarComprador(opts: {
     }
 
     const { reserva } = lerEstado();
-    // x402 v2: o resultado da liquidação vem só em PAYMENT-RESPONSE (sem o X-PAYMENT-RESPONSE da v1).
-    const header = res.headers.get('PAYMENT-RESPONSE');
-    if (res.ok && reserva && header) {
-      const settle = decodePaymentResponseHeader(header);
-      if (settle.success) {
-        await concluir('confirmado', settle.transaction);
-        return {
-          status: 'pago',
-          dados: await res.json(),
-          valor: reserva.valor,
-          transacao: settle.transaction,
-        };
-      }
+    if (!reserva) {
+      if (res.ok) return { status: 'gratis', dados: await res.json() };
+      return { status: 'falhou', httpStatus: res.status, motivo: await motivoDaFalha(res) };
     }
-    await concluir('liberado', `resposta HTTP ${res.status}`);
-    if (res.ok) return { status: 'gratis', dados: await res.json() };
+    // x402 v2: o resultado da liquidação vem só em PAYMENT-RESPONSE (sem o X-PAYMENT-RESPONSE da v1).
+    const settle = lerLiquidacao(res.headers.get('PAYMENT-RESPONSE'));
+    if (res.ok && settle?.success && settle.transaction) {
+      await concluir('confirmado', settle.transaction);
+      return {
+        status: 'pago',
+        dados: await res.json(),
+        valor: reserva.valor,
+        transacao: settle.transaction,
+      };
+    }
+    // Pagamento assinado e enviado sem confirmação: se há transação, liquidação pendente, resposta
+    // paga sem comprovante ou erro do servidor (5xx, ex.: timeout), o USDC pode sair da carteira.
+    // Fica indeterminado (continua contando no teto) até reconciliar; nunca repetir (guia, regra 4).
+    const pendente =
+      Boolean(settle?.transaction) ||
+      settle?.errorReason === 'settlement_pending' ||
+      (res.ok && !settle?.success) ||
+      res.status >= 500;
+    if (pendente) {
+      const tx = settle?.transaction ? ` (tx ${settle.transaction})` : '';
+      const motivo = `liquidação sem confirmação${tx}, HTTP ${String(res.status)}; reconciliar antes de repetir`;
+      await concluir('indeterminado', motivo);
+      return { status: 'falhou', httpStatus: res.status, motivo };
+    }
+    // Recusado antes de liquidar (verificação ou liquidação recusada sem transação): nada saiu.
+    await concluir('liberado', `resposta HTTP ${String(res.status)}`);
     return { status: 'falhou', httpStatus: res.status, motivo: await motivoDaFalha(res) };
   };
+}
+
+function lerLiquidacao(
+  header: string | null,
+): { success: boolean; transaction?: string; errorReason?: string } | undefined {
+  if (!header) return undefined;
+  try {
+    return decodePaymentResponseHeader(header);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

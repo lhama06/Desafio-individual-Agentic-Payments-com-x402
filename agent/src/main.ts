@@ -37,6 +37,10 @@ function deps(): Promise<RuntimeDeps> {
       ofertas.ofertas.map((o) => [o.rota.replace(/^GET /, ''), usdcParaAtomico(o.preco_usdc)]),
     );
     const tabela = process.env.TAREFAS_TABLE;
+    // Teto sem Opções avançadas: valor fixo do backend, nunca escolhido pelo modelo (enunciado).
+    const tetoPadraoUsdc = process.env.TETO_PADRAO_USDC ?? '0.10';
+    if (!/^0(\.\d{1,6})?$/.test(tetoPadraoUsdc)) throw new Error('TETO_PADRAO_USDC inválido');
+    const tetoPadrao = usdcParaAtomico(tetoPadraoUsdc);
     return {
       converse: (input) =>
         bedrock.send(
@@ -51,6 +55,7 @@ function deps(): Promise<RuntimeDeps> {
       modelId: process.env.MODEL_ID ?? MODELO_PADRAO,
       sellerUrl,
       precos,
+      tetoPadrao,
       criarOrcamento: (teto, gastoAnterior) =>
         new Orcamento({
           teto,

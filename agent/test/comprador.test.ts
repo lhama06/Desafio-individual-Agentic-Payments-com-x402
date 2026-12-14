@@ -20,6 +20,7 @@ function fakeSeller(opts: {
   fail?: number;
   cair?: boolean;
   v1?: boolean;
+  liquidacao?: { status: number; resposta?: unknown };
 }) {
   const calls: { paid: boolean }[] = [];
   const impl = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -51,6 +52,12 @@ function fakeSeller(opts: {
       );
     }
     if (opts.cair) return Promise.reject(new Error('conexão caiu'));
+    if (opts.liquidacao) {
+      const { status, resposta } = opts.liquidacao;
+      const headers: Record<string, string> = { 'content-type': 'application/json' };
+      if (resposta) headers['PAYMENT-RESPONSE'] = b64(resposta);
+      return Promise.resolve(new Response(JSON.stringify({ dado: 1 }), { status, headers }));
+    }
     if (opts.fail) return Promise.resolve(new Response('erro', { status: opts.fail }));
     if (opts.v1) {
       return Promise.resolve(
@@ -129,7 +136,7 @@ describe('comprador x402', () => {
     expect(r).toMatchObject({ status: 'bloqueado' });
   });
 
-  it('libera a reserva se o seller falhar depois do pagamento', async () => {
+  it('erro 5xx depois do pagamento fica indeterminado e continua contando no teto', async () => {
     const o = orcamento('0.05');
     const seller = fakeSeller({ amount: '10000', fail: 500 });
     const comprar = criarComprador({
@@ -141,6 +148,69 @@ describe('comprador x402', () => {
     const r = await comprar('http://seller/agenda');
     expect(r).toMatchObject({ status: 'falhou', httpStatus: 500 });
     expect(o.gasto).toBe(0n);
+    expect(o.indeterminado).toBe(10_000n);
+    expect(o.disponivel).toBe(40_000n);
+  });
+
+  it('liquidação pendente (timeout de confirmação) fica indeterminada com o hash', async () => {
+    const o = orcamento('0.05');
+    const seller = fakeSeller({
+      amount: '10000',
+      liquidacao: {
+        status: 402,
+        resposta: {
+          success: false,
+          errorReason: 'settlement_pending',
+          transaction: '0xpendente',
+          network: REDE,
+        },
+      },
+    });
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: o,
+      fetchImpl: seller.impl,
+    });
+    const r = await comprar('http://seller/agenda');
+    expect(r).toMatchObject({ status: 'falhou', httpStatus: 402 });
+    expect(r.status === 'falhou' && r.motivo).toContain('0xpendente');
+    expect(o.indeterminado).toBe(10_000n);
+    expect(o.disponivel).toBe(40_000n);
+  });
+
+  it('resposta 200 paga sem comprovante fica indeterminada, não grátis', async () => {
+    const o = orcamento('0.05');
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: o,
+      fetchImpl: fakeSeller({ amount: '10000', liquidacao: { status: 200 } }).impl,
+    });
+    expect(await comprar('http://seller/agenda')).toMatchObject({ status: 'falhou' });
+    expect(o.indeterminado).toBe(10_000n);
+  });
+
+  it('liquidação recusada sem transação libera a reserva', async () => {
+    const o = orcamento('0.05');
+    const comprar = criarComprador({
+      signer: account,
+      rede: REDE,
+      orcamento: o,
+      fetchImpl: fakeSeller({
+        amount: '10000',
+        liquidacao: {
+          status: 402,
+          resposta: { success: false, errorReason: 'insufficient_funds', transaction: '' },
+        },
+      }).impl,
+    });
+    const r = await comprar('http://seller/agenda');
+    expect(r).toMatchObject({
+      status: 'falhou',
+      motivo: 'liquidação recusada: insufficient_funds',
+    });
+    expect(o.indeterminado).toBe(0n);
     expect(o.disponivel).toBe(50_000n);
   });
 
@@ -219,8 +289,10 @@ describe('comprador x402', () => {
       orcamento: o,
       fetchImpl: fakeSeller({ amount: '10000', v1: true }).impl,
     });
-    expect(await comprar('http://seller/agenda')).toMatchObject({ status: 'gratis' });
+    // Sem comprovante v2 não há confirmação: o valor fica indeterminado (nunca "grátis").
+    expect(await comprar('http://seller/agenda')).toMatchObject({ status: 'falhou' });
     expect(o.gasto).toBe(0n);
+    expect(o.indeterminado).toBe(10_000n);
   });
 
   it('o registro da tarefa barra a compra antes da assinatura e espelha a confirmação', async () => {
