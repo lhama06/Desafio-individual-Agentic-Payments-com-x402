@@ -239,6 +239,10 @@ Ao fim de cada tarefa, o agente mostra um **recibo das consultas pagas**, separa
 
 ### 4.1 Cálculo por complexidade objetiva
 
+> **Mudança de 14/12/2026 (revisão de código):** os campos do pedido que alimentam esta tabela são preenchidos pelo
+> modelo, e o enunciado proíbe que argumentos do modelo alterem o teto. Por isso, sem teto manual, vale o **teto padrão
+> do backend** (`TETO_PADRAO_USDC`, 0,10 USDC), e o cálculo abaixo passou a ser só uma **sugestão** informativa.
+
 | Item do pedido | Incremento (USDC) |
 |---|---:|
 | Base (consultas iniciais e folga) | 0,02 |
