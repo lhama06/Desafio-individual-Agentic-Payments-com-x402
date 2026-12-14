@@ -2,7 +2,7 @@
 
 Estudo sobre rotas que **existem** no seller e com o **facilitador escolhido** (liquidação própria: o seller paga o
 gas com uma chave KMS). Projeção para a **Base Mainnet** em produção. Hipóteses: 1 USDC = US$ 1, ETH = US$ 3.000,
-região us-east-1, dados de 13/12/2026. Valores marcados como *hipótese* devem ser trocados pelos medidos.
+região us-east-1, dados de 13/12/2026. O gas da liquidação foi **medido** em 14/12/2026 numa transação real.
 
 ## 1. Custo de liquidação (o que o x402 custa ao seller)
 
@@ -12,20 +12,27 @@ Cada venda é uma chamada `transferWithAuthorization` (EIP-3009) no contrato do 
 
 | Item | Valor | Origem |
 |---|---:|---|
-| Gas usado por liquidação | ~85.000 | *hipótese*; medir com `npm run custo-gas` (abaixo) |
-| Base fee mínima na Base | 0,005 gwei | documentação da Base |
-| Execução L2 no piso | 4,25 × 10⁻⁷ ETH ≈ **US$ 0,0013** | 85.000 × 0,005 gwei |
-| Taxa de dados L1 | ≈ US$ 0,0005 | *hipótese*; vem no recibo (`l1Fee`) |
-| **Total por liquidação** | **≈ US$ 0,002** | no piso; em congestionamento pode subir algumas vezes |
+| Gas usado por liquidação | **102.808** | **medido** (recibo da transação da primeira compra) |
+| Preço efetivo do gas | 0,006 gwei | medido (Base Sepolia); piso da Base Mainnet: 0,005 gwei |
+| Execução L2 | 6,17 × 10⁻⁷ ETH ≈ **US$ 0,00185** | medido: 102.808 × 0,006 gwei |
+| Taxa de dados L1 | ≈ 0 (1,9 × 10⁻¹⁶ ETH) | medido (`l1Fee`); na Mainnet é maior, mas segue uma fração de centavo |
+| **Total por liquidação** | **≈ US$ 0,002** (medido US$ 0,00185) | em congestionamento pode subir algumas vezes |
 
-Medição real (só leitura, roda na máquina do paulo, com a transação da primeira compra):
+Medição (só leitura, rodada na máquina do paulo em 14/12/2026):
 
-```powershell
-cd agent
-npm run custo-gas -- 0x978c50e792b35ebfc5d4b0feda93f10af09ca3feddcc1212974f2b505ec71701 --eth-usd 3000
+```text
+$ npm run custo-gas -- 0x978c50e792b35ebfc5d4b0feda93f10af09ca3feddcc1212974f2b505ec71701
+  status:        success
+  gas usado:     102808
+  preço efetivo: 0.006 gwei
+  execução L2:   0.000000616848 ETH
+  dados L1:      0.000000000000000188 ETH
+  total:         0.000000616848000188 ETH ≈ US$ 0.001851 (ETH a US$ 3000)
 ```
 
-O gas usado na Base Sepolia é o mesmo da Mainnet (mesmo contrato); só o preço do gas muda.
+Transação: [BaseScan](https://sepolia.basescan.org/tx/0x978c50e792b35ebfc5d4b0feda93f10af09ca3feddcc1212974f2b505ec71701).
+O gas usado na Base Sepolia é o mesmo da Mainnet (mesmo contrato); só o preço do gas muda. As contas abaixo usam
+US$ 0,002 por liquidação (o medido arredondado para cima), então as margens já têm uma pequena folga.
 
 **Alternativa:** o facilitador da CDP cobra US$ 0,001 por liquidação depois de 1.000 grátis por mês e paga o gas
 ([tarifas CDP](https://docs.cdp.coinbase.com/x402/seller/facilitator)). Na demo ele não foi usado porque os
