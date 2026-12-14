@@ -208,3 +208,20 @@ function semRepetidas(fichas: Ficha[]): Ficha[] {
     .sort((a, b) => hosp(a.f) - hosp(b.f) || a.i - b.i)
     .map((x) => x.f);
 }
+
+/**
+ * Hospedagens na ordem em que a resposta do agente as cita (a recomendada primeiro). As não citadas
+ * mantêm a ordem original, depois das citadas; fichas de outros tipos ficam no fim.
+ */
+export function ordenarPelaResposta(fichas: readonly Ficha[], resposta: string): Ficha[] {
+  const texto = resposta.toLocaleLowerCase('pt-BR');
+  const posicao = (f: Ficha) => {
+    if (f.tipo !== 'hospedagem') return Number.MAX_SAFE_INTEGER;
+    const i = texto.indexOf(f.nome.toLocaleLowerCase('pt-BR'));
+    return i < 0 ? Number.MAX_SAFE_INTEGER - 1 : i;
+  };
+  return fichas
+    .map((f, i) => ({ f, i, p: posicao(f) }))
+    .sort((a, b) => a.p - b.p || a.i - b.i)
+    .map((x) => x.f);
+}

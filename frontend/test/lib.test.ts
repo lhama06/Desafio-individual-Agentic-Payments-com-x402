@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { lerConfig } from '../src/lib/config';
 import { lerEventos, saldoNaoUsado } from '../src/lib/eventos';
-import { montarFichas } from '../src/lib/fichas';
+import { montarFichas, ordenarPelaResposta } from '../src/lib/fichas';
 
 const enc = new TextEncoder();
 async function* partes(...s: string[]) {
@@ -171,5 +171,28 @@ describe('fichas sem repetição', () => {
       'https://seller',
     );
     expect(fichas.map((f) => f.chave)).toEqual(['disp-h1', 'cat-h2']);
+  });
+});
+
+describe('ordem das fichas', () => {
+  it('segue a ordem em que a resposta cita as hospedagens', () => {
+    const dados = {
+      hospedagens: ['Boqueirão Vista', 'Centro Histórico', 'Chalé José Menino'].map((nome, i) => ({
+        id: `h${String(i)}`,
+        nome,
+        tipo: 'chale',
+        encontrado: true,
+      })),
+    };
+    const fichas = montarFichas([{ rota: '/hospedagem/disponibilidade', dados }], 'https://s');
+    const ordem = ordenarPelaResposta(
+      fichas,
+      'Recomendo o Chalé José Menino; depois o Boqueirão Vista.',
+    );
+    expect(ordem.map((f) => (f.tipo === 'hospedagem' ? f.nome : ''))).toEqual([
+      'Chalé José Menino',
+      'Boqueirão Vista',
+      'Centro Histórico',
+    ]);
   });
 });

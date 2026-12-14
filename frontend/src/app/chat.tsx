@@ -4,7 +4,7 @@ import { fetchAuthSession } from 'aws-amplify/auth';
 import { useRef, useState } from 'react';
 import type { AppConfig } from '../lib/config';
 import { lerEventos, type Evento } from '../lib/eventos';
-import { montarFichas, type Ficha, type FichaHospedagem } from '../lib/fichas';
+import { montarFichas, ordenarPelaResposta, type Ficha, type FichaHospedagem } from '../lib/fichas';
 import { CartaoReserva } from './cartao-reserva';
 import { Fichas } from './fichas';
 import { Recibo } from './recibo';
@@ -78,7 +78,8 @@ export function Chat({ config }: { config: AppConfig }) {
           setMensagens((m) => {
             const ultima = m.at(-1);
             if (ultima?.role !== 'assistant') return m;
-            return [...m.slice(0, -1), { ...ultima, fichas: [...(ultima.fichas ?? []), ...novas] }];
+            const todas = ordenarPelaResposta([...(ultima.fichas ?? []), ...novas], ultima.text);
+            return [...m.slice(0, -1), { ...ultima, fichas: todas }];
           });
         } else if (e.type === 'recibo') {
           setRecibo((r) => ({
