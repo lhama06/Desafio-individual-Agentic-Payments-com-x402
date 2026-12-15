@@ -670,6 +670,14 @@ export async function executarTarefa(
         }
         return comSaldo({
           ...r,
+          ...(r.status === 'falhou' &&
+          r.httpStatus >= 400 &&
+          r.httpStatus < 500 &&
+          r.httpStatus !== 402
+            ? {
+                nota: 'O fornecedor recusou os parâmetros antes do pagamento: nada foi cobrado e não é falta de saldo. Confira os ids em listar_destinos/listar_ofertas e tente de novo.',
+              }
+            : {}),
           ...(removidos.length ? { ids_removidos_por_nao_atender_requisitos: removidos } : {}),
           ...(r.status === 'pago' && rota === '/hospedagem/catalogo' && pedido.requisitos?.length
             ? {
@@ -685,11 +693,31 @@ export async function executarTarefa(
     }
   }
 
+  /**
+   * Limite e saldo atuais, lidos do ledger a cada chamada do modelo. O histórico só tem texto:
+   * sem isto o modelo repete o saldo de mensagens antigas (ex.: antes de Adicionar fundos).
+   */
+  function estadoAgora(): string | undefined {
+    if (!orcamento || !pedido) return undefined;
+    const cabem = cabemNoSaldo() ?? [];
+    return [
+      'Estado desta tarefa agora (do sistema; vale mais que qualquer saldo, limite ou bloqueio citado antes na conversa):',
+      `- limite da tarefa: ${atomicoParaUsdc(orcamento.teto)} USDC (máximo 0.50); saldo: ${atomicoParaUsdc(orcamento.disponivel)} USDC.`,
+      cabem.length
+        ? `- consultas que cabem no saldo agora: ${cabem.map((c) => `${c.rota} (${c.preco_usdc})`).join(', ')}. Compre o que for útil.`
+        : '- nenhuma consulta paga cabe no saldo agora.',
+      '- uma consulta de /hospedagem/disponibilidade cobre até 3 opções pelo mesmo preço.',
+    ].join('\n');
+  }
+
   const maxTurnos = deps.maxTurnos ?? 12;
   for (let turno = 0; turno < maxTurnos; turno++) {
     const out = await deps.converse({
       modelId: deps.modelId,
-      system: [{ text: promptDoSistema(deps.agora?.() ?? new Date()) }],
+      system: [
+        { text: promptDoSistema(deps.agora?.() ?? new Date()) },
+        ...(estadoAgora() ? [{ text: estadoAgora() as string }] : []),
+      ],
       messages: historico,
       toolConfig: { tools: FERRAMENTAS },
       // Sem limite explícito o Bedrock usa um padrão baixo e a resposta final sai cortada.

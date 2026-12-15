@@ -29,9 +29,11 @@ type Passo = { tool: string; input: unknown } | { texto: string };
 /** Modelo roteirizado: devolve um passo por chamada, como o Bedrock faria. */
 function modelo(passos: Passo[]) {
   const vistos: Message[][] = [];
+  const sistemas: string[] = [];
   let i = 0;
   const converse: TarefaDeps['converse'] = (input) => {
     vistos.push([...(input.messages ?? [])]);
+    sistemas.push((input.system ?? []).map((b) => ('text' in b ? b.text : '')).join('\n'));
     const p = passos[i++] ?? { texto: 'fim' };
     const out: ConverseCommandOutput =
       'tool' in p
@@ -58,7 +60,7 @@ function modelo(passos: Passo[]) {
           };
     return Promise.resolve(out);
   };
-  return { converse, vistos };
+  return { converse, vistos, sistemas };
 }
 
 /** Comprador falso que respeita o orçamento real (reserva → confirma) sem rede nem assinatura. */
@@ -425,6 +427,60 @@ describe('executarTarefa', () => {
     const r = await executarTarefa(user('pode continuar'), b.d);
     expect(r.extrato.map((l) => l.status)).toEqual(['confirmado', 'confirmado', 'confirmado']);
     expect(r.disponivel).toBe(30_000n);
+  });
+
+  it('reteste v10: teto 0 + Adicionar fundos, duas rodadas de compra; o modelo vê o saldo atual a cada mensagem', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't1' };
+    const precos = Object.fromEntries(Object.entries(PRECOS).map(([rota, v]) => [rota, BigInt(v)]));
+    const planejar = {
+      modo: 'planejar',
+      destino: 'santos',
+      pessoas: 2,
+      quer_atracoes: true,
+    };
+    const agenda = (atracao: string) => ({
+      rota: '/agenda/cotacoes',
+      parametros: { destino: 'santos', atracao, data_inicio: '2027-01-15', dias: 3 },
+      motivo: 'preço',
+    });
+    const turno = async (passos: Passo[]) => {
+      const m = modelo(passos);
+      const x = deps(m.converse, { registro, tarefa, precos, tetoManual: 0n });
+      const r = await executarTarefa(user('...'), x.d);
+      return { r, m, assinaturas: x.assinaturas };
+    };
+    // Turno 0: teto manual 0 (compras desativadas).
+    const t0 = await turno([
+      { tool: 'registrar_pedido', input: planejar },
+      { tool: 'comprar_consulta', input: agenda('passeio-de-barco') },
+      { texto: 'desativado' },
+    ]);
+    expect(t0.assinaturas).toEqual([]);
+    expect(JSON.stringify(t0.m.vistos)).not.toContain('consultas que cabem');
+
+    registro.adicionarFundos(tarefa, usdcParaAtomico('0.10'));
+    const t1 = await turno([
+      { tool: 'comprar_consulta', input: agenda('passeio-de-barco') },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { texto: 'rodada 1' },
+    ]);
+    expect(t1.assinaturas).toHaveLength(2);
+    // Turno 2: saldo 0.06; a 2ª rodada também compra.
+    const t2 = await turno([
+      { tool: 'comprar_consulta', input: agenda('bonde-turistico') },
+      {
+        tool: 'comprar_consulta',
+        input: { ...bilheteria, parametros: { ...bilheteria.parametros, pessoas: 2 } },
+      },
+      { texto: 'rodada 2' },
+    ]);
+    expect(t2.assinaturas).toEqual(['/agenda/cotacoes', '/bilheteria/cotacoes']);
+    expect(t2.r.disponivel).toBe(20_000n);
+    // O estado atual vai no prompt de sistema de cada chamada, não só no histórico.
+    const sistema = t2.m.sistemas[0] ?? '';
+    expect(sistema).toContain('saldo: 0.06 USDC');
+    expect(sistema).toContain('/hospedagem/disponibilidade (0.03)');
   });
 
   it('opções que não atendem aos requisitos: recusado (não é saldo nem erro técnico)', async () => {
