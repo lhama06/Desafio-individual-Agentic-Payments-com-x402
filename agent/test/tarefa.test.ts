@@ -390,6 +390,81 @@ describe('executarTarefa', () => {
     expect(registro.itens.get('u1#t1')?.disponivel).toBe(80_000n);
   });
 
+  it('reteste v9: depois de Adicionar fundos, várias compras seguidas passam enquanto houver saldo', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't1' };
+    const pessoas = (n: number) => ({
+      ...bilheteria,
+      parametros: { ...bilheteria.parametros, pessoas: n },
+    });
+    const a = deps(
+      modelo([
+        { tool: 'registrar_pedido', input: guiaLocal },
+        { tool: 'comprar_consulta', input: pessoas(4) },
+        { tool: 'comprar_consulta', input: pessoas(6) },
+        { texto: 'bloqueou' },
+      ]).converse,
+      { registro, tarefa, tetoManual: usdcParaAtomico('0.05') },
+    );
+    expect((await executarTarefa(user('oi'), a.d)).extrato.map((l) => l.status)).toEqual([
+      'confirmado',
+      'bloqueado',
+    ]);
+    registro.adicionarFundos(tarefa, usdcParaAtomico('0.10'));
+    // A interface manda o teto manual de novo em toda mensagem; ele não muda a tarefa já fixada.
+    const b = deps(
+      modelo([
+        { tool: 'registrar_pedido', input: guiaLocal },
+        { tool: 'comprar_consulta', input: pessoas(6) },
+        { tool: 'comprar_consulta', input: pessoas(8) },
+        { tool: 'comprar_consulta', input: pessoas(10) },
+        { texto: 'ok' },
+      ]).converse,
+      { registro, tarefa, tetoManual: usdcParaAtomico('0.05') },
+    );
+    const r = await executarTarefa(user('pode continuar'), b.d);
+    expect(r.extrato.map((l) => l.status)).toEqual(['confirmado', 'confirmado', 'confirmado']);
+    expect(r.disponivel).toBe(30_000n);
+  });
+
+  it('opções que não atendem aos requisitos: recusado (não é saldo nem erro técnico)', async () => {
+    const m = modelo([
+      {
+        tool: 'registrar_pedido',
+        input: {
+          modo: 'planejar',
+          destino: 'santos',
+          pessoas: 2,
+          checkin: '2027-01-15',
+          checkout: '2027-01-17',
+          quer_hospedagem: true,
+          requisitos: ['aceita-pets'],
+        },
+      },
+      {
+        tool: 'comprar_consulta',
+        input: {
+          rota: '/hospedagem/disponibilidade',
+          parametros: {
+            destino: 'santos',
+            ids: 'x',
+            checkin: '2027-01-15',
+            checkout: '2027-01-17',
+            hospedes: 2,
+          },
+          motivo: 'finalistas',
+        },
+      },
+      { texto: 'ok' },
+    ]);
+    const { d, assinaturas } = deps(m.converse, { tetoPadrao: usdcParaAtomico('0.30') });
+    await executarTarefa(user('com pet'), d);
+    expect(assinaturas).toEqual([]);
+    const visto = JSON.stringify(m.vistos);
+    expect(visto).toContain('"status":"recusado"');
+    expect(visto).toContain('não é falta de saldo nem erro técnico');
+  });
+
   it('guia: o trecho já comprado, mesmo no sentido inverso, não é pago de novo', async () => {
     const registro = criarRegistroEmMemoria();
     const tarefa = { userId: 'u1', tarefaId: 't1' };
@@ -512,6 +587,8 @@ describe('executarTarefa', () => {
     expect(p).toContain('nunca diga "perto" sem');
     expect(p).toContain('termino/termina_as');
     expect(p).toContain('nunca "abaixo"');
+    expect(p).toContain('nunca chame isso de "erro técnico"');
+    expect(p).toContain('saldo 0,08 cobre uma de 0,03');
     expect(p).toContain('antes de sugerir, pergunte');
     expect(p).toContain('são em USDC, nunca em reais');
     expect(p).toContain('"estacionamento" atende garagem');

@@ -47,6 +47,8 @@ export function Chat({ config }: { config: AppConfig }) {
   const [reservando, setReservando] = useState<FichaHospedagem>();
   const [reservadas, setReservadas] = useState<Record<string, EstadoReserva>>({});
   const [adicionando, setAdicionando] = useState(false);
+  /** Lançamentos do recibo já cobertos por fundos adicionados: o aviso de bloqueio some. */
+  const [avisoDesde, setAvisoDesde] = useState(0);
   const [cenario, setCenario] = useState<Resposta['cenario']>();
   const fim = useRef<HTMLDivElement>(null);
 
@@ -56,6 +58,7 @@ export function Chat({ config }: { config: AppConfig }) {
     setTeto(undefined);
     setCenario(undefined);
     setRecibo(undefined);
+    setAvisoDesde(0);
     setReservando(undefined);
     setReservadas({});
     setErro('');
@@ -90,6 +93,7 @@ export function Chat({ config }: { config: AppConfig }) {
             }
           : t,
       );
+      setAvisoDesde(recibo?.lancamentos.length ?? 0);
       if (!r.repetido) setMensagens((m) => [...m, { role: 'assistant', text: textoDosFundos(r) }]);
       fim.current?.scrollIntoView({ behavior: 'smooth' });
     } catch (e) {
@@ -268,6 +272,7 @@ export function Chat({ config }: { config: AppConfig }) {
           recibo={recibo}
           onAdicionarFundos={(v) => void adicionarFundos(v)}
           adicionando={adicionando || ocupado}
+          avisoDesde={avisoDesde}
         />
         {reservando && (
           <CartaoReserva

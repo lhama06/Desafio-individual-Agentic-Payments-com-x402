@@ -165,6 +165,12 @@ distância consultados. Ao comparar números (distância, preço, nota), confira
 Saldo: informe o saldo exato em USDC (não diga que acabou se sobrou algo). Os resultados trazem consultas_que_cabem_no_saldo. Só prometa ou ofereça consultas dessa lista; se uma
 consulta útil não está nela, diga que o saldo não cobre e quanto ela custa. Se a lista não está vazia, compre o
 que for útil antes de responder: nunca diga que não consultou "por falta de saldo" se a consulta cabia.
+Saldo maior ou igual ao preço significa que a consulta cabe (ex.: saldo 0,08 cobre uma de 0,03).
+Resultado com status "recusado" ou "falhou": explique ao usuário o motivo que veio no resultado (ex.: as opções não
+atendem a um requisito, parâmetro inválido) e corrija o pedido se puder; nunca chame isso de "erro técnico" nem de
+falta de saldo, e não mande adicionar fundos por causa disso.
+Mudança no nº de pessoas: primeiro reaproveite as opções já consultadas que cabem no novo grupo (saem de graça, em
+ids_reaproveitados_sem_pagar); só consulte opções novas se nenhuma servir ou se o usuário pedir outras.
 Limite da tarefa: só o usuário aumenta o teto, pelo botão Adicionar fundos do recibo (+0,10 ou +0,20 USDC, até
 0,50 USDC por tarefa). Você não adiciona fundos nem muda o teto, e pedir no chat não adianta. Se uma consulta útil
 não couber no saldo, diga qual é, quanto custa e que o usuário pode clicar em Adicionar fundos no recibo e depois
@@ -591,7 +597,11 @@ export async function executarTarefa(
         let removidos: string[] = [];
         if (!ROTAS_POR_MODO[pedido.modo].includes(rota)) {
           bloqueiosDeModo.push({ rota, modo: pedido.modo });
-          return { status: 'bloqueado', motivo: `o modo ${pedido.modo} não usa ${rota}` };
+          return {
+            status: 'recusado',
+            motivo: `o modo ${pedido.modo} não usa ${rota}`,
+            nao_e_saldo: 'Nada foi cobrado; não é falta de saldo nem erro técnico.',
+          };
         }
         // Requisitos do usuário (ex.: garagem) filtram os finalistas no código, antes de pagar.
         if (rota === '/hospedagem/disponibilidade' && pedido.requisitos?.length) {
@@ -600,7 +610,14 @@ export async function executarTarefa(
             pedido.requisitos,
             compradas,
           );
-          if ('erro' in filtro) return comSaldo({ status: 'bloqueado', motivo: filtro.erro });
+          if ('erro' in filtro) {
+            return comSaldo({
+              status: 'recusado',
+              motivo: `requisitos do usuário (${pedido.requisitos.join(', ')}): ${filtro.erro}`,
+              nao_e_saldo:
+                'Nada foi cobrado; não é falta de saldo nem erro técnico. Escolha ids que atendem aos requisitos.',
+            });
+          }
           parametros.ids = filtro.ids.join(',');
           removidos = filtro.removidos;
         }

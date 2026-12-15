@@ -26,9 +26,17 @@ interface Props {
   /** Clique autenticado: a única forma de aumentar o limite. */
   onAdicionarFundos?: (valor: ValorFundos) => void;
   adicionando?: boolean;
+  /** Bloqueios antes deste índice já foram resolvidos com Adicionar fundos. */
+  avisoDesde?: number;
 }
 
-export function Recibo({ teto, recibo, onAdicionarFundos, adicionando = false }: Props) {
+export function Recibo({
+  teto,
+  recibo,
+  onAdicionarFundos,
+  adicionando = false,
+  avisoDesde = 0,
+}: Props) {
   if (!teto && !recibo) return null;
   const gasto =
     recibo?.lancamentos
@@ -58,7 +66,7 @@ export function Recibo({ teto, recibo, onAdicionarFundos, adicionando = false }:
   return (
     <section className="recibo" aria-label="Recibo da tarefa">
       <h2>Recibo</h2>
-      {teto && bloqueadoPeloLimite(recibo?.lancamentos) && (
+      {teto && bloqueadoPeloLimite(recibo?.lancamentos.slice(avisoDesde)) && (
         <div className="aviso" role="status">
           Uma consulta foi bloqueada porque o limite desta tarefa não cobria o preço.{' '}
           {opcoes.some((o) => o.cabe)

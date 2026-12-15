@@ -88,6 +88,9 @@ describe('registro de tarefas no DynamoDB', () => {
       'TransactWriteCommand',
       'GetCommand',
     ]);
+    // O DynamoDB recusa atributo de chave no filtro (bug do reteste v9): só atributos comuns.
+    const filtro = String(doc.comandos[1]?.input.FilterExpression);
+    expect(filtro).not.toMatch(/tarefaId|userId/);
     // Mais antiga primeiro: da velha1 passa a sobra dos fundos (0,10), não o teto padrão dela.
     const t1 = doc.comandos[2]?.input as {
       TransactItems: {
@@ -110,6 +113,26 @@ describe('registro de tarefas no DynamoDB', () => {
     expect(t2.TransactItems[0]?.Update.ExpressionAttributeValues[':v']).toBe(50_000);
     expect(estado.teto.teto).toBe(450_000n);
     expect(estado.fundos).toEqual({ extra: 150_000n, recebidos: 150_000n });
+  });
+
+  it('a própria tarefa nunca é origem, e uma falha na passagem não derruba a mensagem', async () => {
+    const doc = docFalso([
+      () => ({}),
+      () => ({ Items: [{ tarefaId: 't1', fundosExtra: 100_000, disponivel: 100_000 }] }),
+      () => ({ Item: item }),
+    ]);
+    await criarRegistroDynamo('t', doc).fixar(chave, pedido, teto);
+    expect(doc.comandos.map((c) => c.nome)).toEqual(['PutCommand', 'QueryCommand']);
+
+    const quebra = docFalso([
+      () => ({}),
+      () => {
+        throw Object.assign(new Error('filtro inválido'), { name: 'ValidationException' });
+      },
+      () => ({ Item: item }),
+    ]);
+    const estado = await criarRegistroDynamo('t', quebra).fixar(chave, pedido, teto);
+    expect(estado.teto.teto).toBe(50_000n);
   });
 
   it('teto manual 0 (compras desativadas) não puxa fundos de outras tarefas', async () => {

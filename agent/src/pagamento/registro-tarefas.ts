@@ -158,14 +158,16 @@ export function criarRegistroDynamo(
         new QueryCommand({
           TableName: tabela,
           KeyConditionExpression: 'userId = :u',
-          FilterExpression: 'fundosExtra > :zero AND disponivel > :zero AND tarefaId <> :atual',
+          // Filtro só com atributos que não são chave (o DynamoDB recusa a chave no filtro);
+          // a própria tarefa é tirada no código.
+          FilterExpression: 'fundosExtra > :zero AND disponivel > :zero',
           ProjectionExpression: 'tarefaId, fundosExtra, disponivel, criadoEm',
-          ExpressionAttributeValues: { ':u': chave.userId, ':zero': 0, ':atual': chave.tarefaId },
+          ExpressionAttributeValues: { ':u': chave.userId, ':zero': 0 },
           ConsistentRead: true,
           ...(inicio ? { ExclusiveStartKey: inicio } : {}),
         }),
       )) as unknown as { Items?: Sobra[]; LastEvaluatedKey?: Record<string, unknown> };
-      achadas.push(...(r.Items ?? []));
+      achadas.push(...(r.Items ?? []).filter((i) => i.tarefaId !== chave.tarefaId));
       inicio = r.LastEvaluatedKey;
       if (!inicio) break;
     }
@@ -273,7 +275,14 @@ export function criarRegistroDynamo(
       }
       // Compras desativadas (teto manual 0): os fundos ficam guardados para outra tarefa.
       if (teto.teto <= 0n) return paraEstado(item);
-      if (!(await transferirFundos(chave, teto.teto))) return paraEstado(item);
+      // A passagem de fundos nunca derruba a mensagem: se falhar, a sobra fica na tarefa anterior.
+      try {
+        if (!(await transferirFundos(chave, teto.teto))) return paraEstado(item);
+      } catch (e) {
+        console.error('Falha ao passar fundos para a tarefa nova', {
+          errorType: e instanceof Error ? e.name : 'Unknown',
+        });
+      }
       return (await ler(chave)) ?? paraEstado(item);
     },
     async registrarOfertas(chave, ofertas) {
