@@ -410,6 +410,8 @@ describe('executarTarefa', () => {
     expect(p).toContain('Nunca peça ao usuário');
     expect(p).toContain('sem Markdown');
     expect(p).toContain('nunca invente preço');
+    expect(p).toContain('neve de verdade, sugira Bariloche');
+    expect(p).toContain('antes de sugerir, pergunte');
     expect(p).toContain('são em USDC, nunca em reais');
     expect(p).toContain('"estacionamento" atende garagem');
   });
@@ -523,8 +525,8 @@ describe('executarTarefa', () => {
     const tarefa = { userId: 'u1', tarefaId: 't2' };
     const catalogo = {
       hospedagens: [
-        { id: 'sem-vaga', comodidades: ['wifi'] },
-        { id: 'com-vaga', comodidades: ['estacionamento'] },
+        { id: 'sem-vaga', capacidade: 4, comodidades: ['wifi'] },
+        { id: 'com-vaga', capacidade: 4, comodidades: ['estacionamento'] },
       ],
     };
     const planejar = {
@@ -593,6 +595,98 @@ describe('executarTarefa', () => {
     expect(r.pedido?.requisitos).toEqual(['estacionamento']);
     expect(registro.itens.get('u1#t2')?.pedido.pessoas).toBe(2);
     expect(JSON.stringify(segunda.vistos)).toContain('"ids_que_atendem_requisitos":["com-vaga"]');
+  });
+
+  it('4 → 2 pessoas não paga de novo a disponibilidade; datas novas pagam só o que falta', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't4' };
+    const disponivel = (id: string, checkin: string, hospedes: number) => ({
+      id,
+      encontrado: true,
+      disponivel: true,
+      datas: { checkin, checkout: '2027-01-20', noites: 3 },
+      hospedes,
+      preco: { total: 1500 },
+      estrutura: { capacidade_max: 5 },
+    });
+    const pagas: string[] = [];
+    const comDados = (d: TarefaDeps) => {
+      const comprador = d.criarComprador;
+      d.criarComprador = (o, r) => {
+        const comprar = comprador(o, r);
+        return async (url) => {
+          pagas.push(url);
+          const res = await comprar(url);
+          const q = new URL(url).searchParams;
+          const ids = (q.get('ids') ?? '').split(',');
+          return res.status === 'pago'
+            ? {
+                ...res,
+                dados: {
+                  destino: 'santos',
+                  hospedagens: ids.map((id) =>
+                    disponivel(id, q.get('checkin') ?? '', Number(q.get('hospedes'))),
+                  ),
+                },
+              }
+            : res;
+        };
+      };
+    };
+    const disp = (ids: string, hospedes: number, checkin = '2027-01-17') => ({
+      tool: 'comprar_consulta',
+      input: {
+        rota: '/hospedagem/disponibilidade',
+        parametros: { destino: 'santos', ids, checkin, checkout: '2027-01-20', hospedes },
+        motivo: 'finalistas',
+      },
+    });
+    const pedido4 = {
+      modo: 'planejar',
+      destino: 'santos',
+      pessoas: 4,
+      checkin: '2027-01-17',
+      checkout: '2027-01-20',
+      quer_hospedagem: true,
+    };
+    const m1 = modelo([
+      { tool: 'registrar_pedido', input: pedido4 },
+      disp('a,b', 4),
+      { texto: 'ok' },
+    ]);
+    const a = deps(m1.converse, { registro, tarefa });
+    comDados(a.d);
+    await executarTarefa(user('4 pessoas'), a.d);
+    expect(pagas).toHaveLength(1);
+
+    const m2 = modelo([
+      { tool: 'registrar_pedido', input: { ...pedido4, pessoas: 2 } },
+      disp('b,a', 2),
+      disp('a,c', 2),
+      disp('a', 2, '2027-01-18'),
+      { texto: 'ok' },
+    ]);
+    const b = deps(m2.converse, { registro, tarefa });
+    comDados(b.d);
+    const r = await executarTarefa(user('agora somos 2'), b.d);
+    // b,a: tudo reaproveitado; a,c: paga só c; outra data: paga de novo.
+    expect(pagas.slice(1)).toHaveLength(2);
+    expect(pagas[1]).toMatch(/ids=c(&|$)/);
+    expect(pagas[2]).toContain('checkin=2027-01-18');
+    const vistos = JSON.stringify(m2.vistos.at(-1));
+    expect(vistos).toContain('"status":"reaproveitado"');
+    expect(vistos).toContain('"ids_reaproveitados_sem_pagar":["a"]');
+    // A ficha reaproveitada vem com o grupo novo e vira oferta reservável para 2 hóspedes.
+    expect(r.compras[0]?.dados).toMatchObject({
+      hospedagens: [
+        { id: 'b', hospedes: 2 },
+        { id: 'a', hospedes: 2 },
+      ],
+    });
+    const ofertas = (
+      registro.itens.get('u1#t4') as { ofertas?: { id: string; hospedes: number }[] }
+    ).ofertas;
+    expect(ofertas).toContainEqual(expect.objectContaining({ id: 'a', hospedes: 2 }));
   });
 
   it('minhas_reservas lê as reservas da tarefa, inclusive canceladas', async () => {

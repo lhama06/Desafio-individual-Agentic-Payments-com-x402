@@ -1,4 +1,12 @@
 import { ofertasDaDisponibilidade } from './ofertas-reserva.js';
+import {
+  ajustarItem,
+  derivarCatalogo,
+  itemReaproveitavel,
+  itensDeDisponibilidade,
+  type Ponto,
+  pontosDoDestino,
+} from './reaproveitar.js';
 import type {
   ContentBlock,
   ConverseCommandInput,
@@ -106,6 +114,13 @@ confira cada total antes de afirmar. Se o grupo mudar, recomende a opção que f
 Geografia: Argentina e Chile ficam no Hemisfério Sul (inverno de junho a setembro). Só cite como destino
 coberto o que vier de listar_destinos; outros lugares, só como conhecimento geral, deixando claro que o
 serviço ainda não os cobre.
+Descoberta (o usuário ainda não escolheu o destino): consulte listar_destinos (estilos, clima_e_epoca, país) e,
+antes de sugerir, pergunte numa mensagem curta só o que falta entre: estilo (praia, serra/frio, neve, cidade),
+Brasil ou exterior, atividades, época ou datas, nº de pessoas e orçamento. Depois sugira 2 ou 3 destinos
+cobertos, cada um com o motivo (estilo, clima da época, atividades). Neve: no Brasil não há neve garantida;
+em Gramado e Campos do Jordão o inverno tem frio e geada, mas neve natural é rara, e o Snowland de Gramado tem
+neve artificial. Para neve de verdade, sugira Bariloche (Argentina), de junho a setembro. Responda sempre a
+pergunta sobre neve antes de seguir com o plano. Preços de Bariloche já vêm em reais (convertidos).
 Fidelidade aos dados: nunca invente preço, faixa de preço, distância, tempo de trajeto, vaga ou comodidade.
 Distância e tempo só se vieram de uma consulta; sem isso, não afirme proximidade ("a poucos passos").
 Some no total só itens com preço consultado; para os demais, escreva "sem preço consultado".
@@ -323,6 +338,122 @@ export async function executarTarefa(
   const gratis = async (rota: string): Promise<ToolResult> =>
     (await (await fetchImpl(`${deps.sellerUrl}${rota}`)).json()) as ToolResult;
 
+  let destinosGratis: Promise<ToolResult> | undefined;
+  async function pontoObjetivo(destino: string, objetivo: unknown): Promise<Ponto | undefined> {
+    if (typeof objetivo !== 'string' || !objetivo) return undefined;
+    destinosGratis ??= gratis('/destinos');
+    return pontosDoDestino(await destinosGratis, destino).find((p) => p.id === objetivo);
+  }
+
+  /** Paga uma consulta pela chave canônica e guarda o dado na tarefa. */
+  async function pagarEGuardar(rota: string, chave: string): Promise<ResultadoCompra> {
+    const r = await (comprar as (url: string) => Promise<ResultadoCompra>)(
+      `${deps.sellerUrl}${chave}`,
+    );
+    if (r.status === 'pago') {
+      const nova = { chave, rota, dados: r.dados };
+      compradas.push(nova);
+      if (persistente) await persistente.r.guardarConsulta(persistente.c, nova);
+    }
+    return r;
+  }
+
+  const resumoDoPagamento = (r: ResultadoCompra | undefined) =>
+    r?.status === 'pago'
+      ? { status: 'pago', valor: atomicoParaUsdc(r.valor), transacao: r.transacao }
+      : {
+          status: 'reaproveitado',
+          valor: '0',
+          nota: 'Já comprada nesta tarefa; nenhum novo pagamento.',
+        };
+
+  /**
+   * Catálogo e disponibilidade reaproveitam o que a tarefa já comprou (decisão do código, não do
+   * modelo). Devolve undefined se faltam parâmetros (o caminho comum trata e o seller valida).
+   */
+  async function hospedagemComReaproveitamento(
+    rota: '/hospedagem/catalogo' | '/hospedagem/disponibilidade',
+    parametros: Record<string, string | number>,
+  ): Promise<ToolResult | undefined> {
+    const saldo = () => ({ saldo_disponivel_usdc: atomicoParaUsdc(orcamento?.disponivel ?? 0n) });
+    const destino = String(parametros.destino ?? '').trim();
+    if (!destino) return undefined;
+    const hospedes = Number(parametros.hospedes) || undefined;
+    if (rota === '/hospedagem/catalogo') {
+      const chave = chaveDaConsulta(rota, { destino }).chave;
+      let bruto = compradas.find((c) => c.chave === chave)?.dados;
+      let r: ResultadoCompra | undefined;
+      if (bruto === undefined) {
+        r = await pagarEGuardar(rota, chave);
+        if (r.status !== 'pago') return { ...r, ...saldo() };
+        bruto = r.dados;
+      }
+      const dados = derivarCatalogo(bruto, {
+        hospedes,
+        objetivo: await pontoObjetivo(destino, parametros.objetivo),
+      });
+      compras.push({ rota, dados });
+      return {
+        ...resumoDoPagamento(r),
+        dados,
+        ...(pedido?.requisitos?.length
+          ? { ids_que_atendem_requisitos: atendemRequisitos(dados, pedido.requisitos) }
+          : {}),
+        ...saldo(),
+      };
+    }
+    const checkin = String(parametros.checkin ?? '');
+    const checkout = String(parametros.checkout ?? '');
+    const ids = String(parametros.ids ?? '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (!checkin || !checkout || !hospedes || !ids.length) return undefined;
+    const anteriores = itensDeDisponibilidade(
+      compradas.filter((c) => c.rota === rota).map((c) => c.dados),
+    );
+    const reaproveitados = new Map<string, unknown>();
+    for (const id of ids) {
+      const item = anteriores.find(
+        (x) => x.id === id && itemReaproveitavel(x, { checkin, checkout, hospedes }),
+      );
+      if (item) reaproveitados.set(id, item);
+    }
+    const faltam = ids.filter((id) => !reaproveitados.has(id));
+    let r: ResultadoCompra | undefined;
+    let novos: unknown[] = [];
+    if (faltam.length) {
+      const chave = chaveDaConsulta(rota, {
+        destino,
+        ids: faltam.join(','),
+        checkin,
+        checkout,
+        hospedes,
+      }).chave;
+      r = await pagarEGuardar(rota, chave);
+      if (r.status !== 'pago') return { ...r, ...saldo() };
+      novos = itensDeDisponibilidade([r.dados]);
+    }
+    const objetivo = await pontoObjetivo(destino, parametros.objetivo);
+    const dados = {
+      destino,
+      hospedagens: ids.flatMap((id) => {
+        const item = reaproveitados.get(id) ?? novos.find((x) => (x as { id?: unknown }).id === id);
+        return item ? [ajustarItem(item, hospedes, objetivo)] : [];
+      }),
+    };
+    compras.push({ rota, dados });
+    if (persistente) {
+      await persistente.r.registrarOfertas(persistente.c, ofertasDaDisponibilidade(dados));
+    }
+    return {
+      ...resumoDoPagamento(r),
+      dados,
+      ...(reaproveitados.size ? { ids_reaproveitados_sem_pagar: [...reaproveitados.keys()] } : {}),
+      ...saldo(),
+    };
+  }
+
   async function executar(nome: string, input: unknown): Promise<ToolResult> {
     switch (nome) {
       case 'registrar_pedido': {
@@ -409,6 +540,13 @@ export async function executarTarefa(
           if ('erro' in filtro) return comSaldo({ status: 'bloqueado', motivo: filtro.erro });
           parametros.ids = filtro.ids.join(',');
           removidos = filtro.removidos;
+        }
+        const extras = {
+          ...(removidos.length ? { ids_removidos_por_nao_atender_requisitos: removidos } : {}),
+        };
+        if (rota === '/hospedagem/catalogo' || rota === '/hospedagem/disponibilidade') {
+          const especial = await hospedagemComReaproveitamento(rota, parametros);
+          if (especial) return comSaldo({ ...especial, ...extras });
         }
         const consulta = chaveDaConsulta(rota, parametros);
         const ja = compradas.find((c) => c.chave === consulta.chave);

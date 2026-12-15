@@ -194,7 +194,7 @@ export function Chat({ config }: { config: AppConfig }) {
         <details className="avancado">
           <summary>Opções avançadas</summary>
           <label>
-            Teto manual desta tarefa (USDC, de 0 a 0,50; vazio = padrão do sistema, 0,10; 0 desativa
+            Teto manual desta tarefa (USDC, de 0 a 0,50; vazio = padrão do sistema, 0,30; 0 desativa
             compras)
             <input
               inputMode="decimal"
