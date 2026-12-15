@@ -712,11 +712,12 @@ export async function executarTarefa(
 
   const maxTurnos = deps.maxTurnos ?? 12;
   for (let turno = 0; turno < maxTurnos; turno++) {
+    const estado = estadoAgora();
     const out = await deps.converse({
       modelId: deps.modelId,
       system: [
         { text: promptDoSistema(deps.agora?.() ?? new Date()) },
-        ...(estadoAgora() ? [{ text: estadoAgora() as string }] : []),
+        ...(estado ? [{ text: estado }] : []),
       ],
       messages: historico,
       toolConfig: { tools: FERRAMENTAS },
