@@ -35,6 +35,13 @@ function precoDoDia(destino: Destino, atracao: Atracao, data: string): number {
   return roundMoney(atracao.precoBase * fimDeSemana * variacao);
 }
 
+/** "15:00" + 90 → "16:30" (para montar roteiros sem sobrepor atividades). */
+export function somarMinutos(horario: string, minutos: number): string {
+  const total = minutesOf(horario) + minutos;
+  const h = Math.floor(total / 60) % 24;
+  return `${String(h).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 // ---------- /agenda/cotacoes (barato, atualização diária) ----------
 
 export interface AgendaParams {
@@ -48,7 +55,15 @@ export function agendaCotacoes(p: AgendaParams, agora: Date) {
   const hoje = localNow(agora).data;
   return {
     destino: p.destino.id,
-    atracao: { id: p.atracao.id, nome: p.atracao.nome, duracao_min: p.atracao.duracaoMin },
+    atracao: {
+      id: p.atracao.id,
+      nome: p.atracao.nome,
+      duracao_min: p.atracao.duracaoMin,
+      sessoes_com_termino: p.atracao.horarios.map((inicio) => ({
+        inicio,
+        termino: somarMinutos(inicio, p.atracao.duracaoMin),
+      })),
+    },
     moeda: 'BRL',
     atualizado_em: `${hoje}T06:00:00-03:00`,
     observacao:
@@ -85,6 +100,7 @@ export function bilheteriaCotacoes(p: BilheteriaParams, agora: Date) {
     const precoPessoa = roundMoney(base * 1.05); // taxa de serviço de 5%
     return {
       horario,
+      termina_as: somarMinutos(horario, p.atracao.duracaoMin),
       status: encerrada ? 'encerrada' : vagas === 0 ? 'esgotada' : 'aberta',
       vagas: encerrada ? 0 : vagas,
       atende_grupo: !encerrada && vagas >= p.pessoas,

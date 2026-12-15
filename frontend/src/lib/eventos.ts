@@ -14,7 +14,16 @@ export type Evento =
       type: 'resposta';
       text: string;
       modo?: string;
-      teto?: { usdc: string; origem: string; itens: { item: string; usdc: string }[] };
+      teto?: {
+        usdc: string;
+        origem: string;
+        itens: { item: string; usdc: string }[];
+        /** Parte do limite paga pelo usuário (Adicionar fundos ou sobra de tarefa anterior). */
+        fundosUsdc?: string;
+        recebidosUsdc?: string;
+        disponivelUsdc?: string;
+        limiteMaximoUsdc?: string;
+      };
     }
   | { type: 'dados'; compras: { rota: string; dados: unknown }[] }
   | {

@@ -112,7 +112,7 @@ describe('ViagensStack', () => {
     // Agente (fixa teto e gasta) e Lambda de reservas (só lê e anexa a reserva); nada de Scan/Delete.
     expect(dynamo.map((d) => [d.Action].flat().sort())).toEqual(
       expect.arrayContaining([
-        ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:UpdateItem'],
         ['dynamodb:GetItem', 'dynamodb:UpdateItem'],
       ]),
     );
@@ -143,7 +143,7 @@ describe('ViagensStack', () => {
       t.findResources('AWS::ApiGateway::Method') as Record<string, Recurso>,
     );
     const post = metodos.filter((m) => m.Properties.HttpMethod === 'POST');
-    expect(post).toHaveLength(3); // /chat, /reservas e /reservas/cancelar
+    expect(post).toHaveLength(4); // /chat, /reservas, /reservas/cancelar e /fundos
     for (const m of post) expect(m.Properties.AuthorizationType).toBe('COGNITO_USER_POOLS');
     for (const m of metodos.filter((x) => x.Properties.AuthorizationType === 'NONE')) {
       expect(['GET', 'OPTIONS']).toContain(m.Properties.HttpMethod);

@@ -295,11 +295,12 @@ describe('executarTarefa', () => {
     expect(r.resposta).toMatch(/limite de passos/);
   });
 
-  it('expõe as 5 ferramentas com esquema', () => {
+  it('expõe as 6 ferramentas com esquema', () => {
     expect(FERRAMENTAS.map((f) => f.toolSpec?.name)).toEqual([
       'registrar_pedido',
       'listar_ofertas',
       'listar_destinos',
+      'distancia_entre_pontos',
       'minhas_reservas',
       'comprar_consulta',
     ]);
@@ -338,6 +339,102 @@ describe('executarTarefa', () => {
     expect(vistos).toContain('"status":"reaproveitado"');
     expect(vistos).toContain('consultas_ja_compradas_nesta_tarefa');
     expect(registro.itens.get('u1#t1')?.disponivel).toBe(10_000n);
+  });
+
+  it('Adicionar fundos: a consulta bloqueada passa depois do clique e a sobra vai para a próxima tarefa', async () => {
+    const registro = criarRegistroEmMemoria();
+    const t1 = { userId: 'u1', tarefaId: 't1' };
+    const primeira = modelo([
+      { tool: 'registrar_pedido', input: guiaLocal },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { tool: 'comprar_consulta', input: trajeto },
+      { texto: 'o trajeto não coube' },
+    ]);
+    const a = deps(primeira.converse, {
+      registro,
+      tarefa: t1,
+      tetoManual: usdcParaAtomico('0.03'),
+    });
+    const r1 = await executarTarefa(user('estou no aquário'), a.d);
+    expect(r1.extrato.map((l) => l.status)).toEqual(['confirmado', 'bloqueado']);
+
+    // Só o clique autenticado (POST /fundos) aumenta o teto; aqui, o equivalente em memória.
+    expect(registro.adicionarFundos(t1, usdcParaAtomico('0.10'))).toBe(true);
+    const segunda = modelo([{ tool: 'comprar_consulta', input: trajeto }, { texto: 'agora sim' }]);
+    const b = deps(segunda.converse, { registro, tarefa: t1 });
+    const r2 = await executarTarefa(user('pode continuar'), b.d);
+    expect(b.assinaturas).toEqual(['/mobilidade/tempo-de-trajeto']);
+    expect(r2.teto?.teto).toBe(130_000n);
+    expect(r2.fundos?.extra).toBe(100_000n);
+    expect(r2.disponivel).toBe(80_000n);
+    // Nunca passa de 0,50 por tarefa.
+    expect(registro.adicionarFundos(t1, usdcParaAtomico('0.20'))).toBe(true);
+    expect(registro.adicionarFundos(t1, usdcParaAtomico('0.20'))).toBe(false);
+
+    // Nova tarefa: os fundos adicionados e não usados (0,28 de saldo, 0,30 adicionados) passam na hora,
+    // até completar 0,50 com o teto padrão de 0,30.
+    const terceira = modelo([{ tool: 'registrar_pedido', input: guiaLocal }, { texto: 'oi' }]);
+    const c = deps(terceira.converse, {
+      registro,
+      tarefa: { userId: 'u1', tarefaId: 't2' },
+      tetoPadrao: usdcParaAtomico('0.30'),
+    });
+    const r3 = await executarTarefa(user('nova'), c.d);
+    expect(r3.teto?.teto).toBe(500_000n);
+    expect(r3.fundos).toEqual({ extra: 200_000n, recebidos: 200_000n });
+    expect(JSON.stringify(terceira.vistos)).toContain(
+      '"fundos_vindos_de_tarefa_anterior_usdc":"0.20"',
+    );
+    // O que não coube (0,08) continua guardado na tarefa anterior para a próxima.
+    expect(registro.itens.get('u1#t1')?.fundos?.extra).toBe(100_000n);
+    expect(registro.itens.get('u1#t1')?.disponivel).toBe(80_000n);
+  });
+
+  it('guia: o trecho já comprado, mesmo no sentido inverso, não é pago de novo', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't1' };
+    const fetchImpl = (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      return Promise.resolve(Response.json({ gratis: url.pathname }));
+    };
+    const dadosTrajeto = {
+      destino: 'santos',
+      origem: { id: 'aquario', nome: 'Aquário' },
+      para: { id: 'cais-escuna', nome: 'Cais' },
+      horario_saida: '14:00',
+      modo: 'a-pe',
+      duracao_min: 12,
+    };
+    const m = modelo([
+      { tool: 'registrar_pedido', input: guiaLocal },
+      { tool: 'comprar_consulta', input: trajeto },
+      {
+        tool: 'comprar_consulta',
+        input: {
+          ...trajeto,
+          parametros: {
+            ...trajeto.parametros,
+            origem: 'cais-escuna',
+            para: 'aquario',
+            horario: '18:00',
+          },
+        },
+      },
+      { texto: 'ok' },
+    ]);
+    const { d, assinaturas } = deps(m.converse, { registro, tarefa, fetchImpl });
+    d.criarComprador = (orcamento, reg) => async (url) => {
+      const r = await compradorFalso(assinaturas)(orcamento, reg)(url);
+      return r.status === 'pago' ? { ...r, dados: dadosTrajeto } : r;
+    };
+    const r = await executarTarefa(user('estou no aquário'), d);
+    expect(assinaturas).toEqual(['/mobilidade/tempo-de-trajeto']);
+    expect(r.compras.at(-1)?.dados).toMatchObject({
+      origem: { id: 'cais-escuna' },
+      para: { id: 'aquario' },
+      horario_saida: '18:00',
+      duracao_min: 12,
+    });
   });
 
   it('hospedagem disponível comprada vira oferta reservável da tarefa', async () => {
@@ -406,11 +503,14 @@ describe('executarTarefa', () => {
   it('o prompt traz a data de hoje em São Paulo e proíbe pedir formato de data', () => {
     const p = promptDoSistema(new Date('2026-12-14T01:30:00Z'));
     expect(p).toContain('Hoje é 2026-12-13 (domingo), 22:30 no horário de São Paulo');
-    expect(p).toContain('começar uma Nova tarefa com outro teto');
+    expect(p).toContain('pelo botão Adicionar fundos do recibo');
+    expect(p).toContain('passam sozinhos para a próxima tarefa');
     expect(p).toContain('Nunca peça ao usuário');
     expect(p).toContain('sem Markdown');
     expect(p).toContain('nunca invente preço');
     expect(p).toContain('neve de verdade, sugira Bariloche');
+    expect(p).toContain('nunca diga "perto" sem');
+    expect(p).toContain('termino/termina_as');
     expect(p).toContain('antes de sugerir, pergunte');
     expect(p).toContain('são em USDC, nunca em reais');
     expect(p).toContain('"estacionamento" atende garagem');

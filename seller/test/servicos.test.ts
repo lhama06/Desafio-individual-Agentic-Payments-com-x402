@@ -5,6 +5,7 @@ import {
   agendaCotacoes,
   bilheteriaCotacoes,
   localNow,
+  somarMinutos,
   tempoDeTrajeto,
 } from '../src/data/servicos.js';
 import { catalogoHospedagem, disponibilidadeHospedagem } from '../src/data/hospedagens.js';
@@ -158,5 +159,22 @@ describe('hospedagem', () => {
     const c = catalogoHospedagem({ destino: santos }, AGORA, 'https://cdn.exemplo');
     expect(c.hospedagens[0]?.localizacao).not.toHaveProperty('distancia_objetivo_m');
     expect(c.hospedagens[0]?.foto_capa?.url).toMatch(/^https:\/\/cdn\.exemplo\/demo\/fotos\//);
+  });
+});
+
+describe('término das sessões (roteiros sem sobreposição)', () => {
+  it('agenda e bilheteria dizem quando cada sessão termina', () => {
+    expect(somarMinutos('15:00', 90)).toBe('16:30');
+    expect(somarMinutos('23:30', 45)).toBe('00:15');
+    const a = agendaCotacoes(
+      { destino: santos, atracao: barco, dataInicio: '2026-12-20', dias: 1 },
+      AGORA,
+    );
+    expect(a.atracao.sessoes_com_termino[0]).toEqual({ inicio: '10:00', termino: '11:30' });
+    const b = bilheteriaCotacoes(
+      { destino: santos, atracao: barco, data: '2026-12-20', pessoas: 2 },
+      AGORA,
+    );
+    expect(b.sessoes.map((x) => x.termina_as)).toEqual(['11:30', '13:00', '16:00', '17:30']);
   });
 });

@@ -264,16 +264,21 @@ Exemplos:
 
 O teto calculado aparece no painel antes da primeira compra, com a lista de itens que o compõem (auditável).
 
-### 4.2 Quando o teto acaba: aprovação do usuário
+### 4.2 Quando o teto acaba: Adicionar fundos (implementado em 15/12)
 
-- O agente **pausa** e mostra um cartão: *"Preciso de mais 0,05 USDC para comparar a disponibilidade de 2 hotéis. Autoriza?"*, com os botões **Autorizar** e **Seguir sem**.
-- O aumento só acontece pelo clique no botão, que chama uma rota autenticada do backend (token Cognito). Texto no chat ("pode gastar mais") **não** aumenta nada e fica registrado no log.
-- O valor pedido é fixo pelo código (o preço das consultas que faltam), e o total nunca passa de 0,50.
-- Cada aprovação é registrada no ledger (quem, quando, quanto, motivo).
+> Versão construída (decisão do paulo, 15/12): em vez do cartão "Autorizar / Seguir sem", o **recibo sempre mostra o
+> limite da tarefa e o máximo de 0,50 USDC**, com os botões **Adicionar fundos +0,10 / +0,20**. Quando uma compra é
+> bloqueada pelo limite, o recibo mostra um aviso com os mesmos botões, fora do chat.
+
+- O aumento só acontece pelo clique, que chama `POST /fundos` com token Cognito (dono = `sub`). Texto no chat ("pode gastar mais") **não** aumenta nada.
+- Valores fixos pelo código (+0,10 ou +0,20); o total da tarefa nunca passa de 0,50. Escrita condicional e idempotente: cada clique leva um `pedidoId` e repetir não soma de novo.
+- Cada aumento fica no ledger da tarefa (`fundos_adicionados`: valor, quando, pedidoId) e aparece no recibo.
+- **Fundos adicionados e não usados passam na hora para a próxima tarefa** do usuário, quando ela começa: uma transação do DynamoDB tira da tarefa anterior (`fundos_transferidos`) e põe na nova (`fundos_recebidos`), até completar 0,50; o que não cabe fica guardado para a seguinte. O teto padrão não passa adiante.
+- Na demo o crédito é simulado. Na versão comercial, o usuário compraria créditos por PIX ou cartão e a carteira KMS da empresa continuaria pagando as APIs em USDC.
 
 ### 4.3 Teto manual (Opções avançadas / CLI)
 
-O enunciado exige que o teto possa ser configurado antes da execução. Por isso, em *Opções avançadas* ou por CLI, o usuário pode fixar um **teto manual** (de 0 a 0,50) que substitui o cálculo. Com teto manual, o pedido de aprovação extra fica **desligado**: ao acabar o saldo, a compra é bloqueada antes da assinatura. É assim que rodam os cenários obrigatórios com 0,05 e 0,03. Zero desativa compras.
+O enunciado exige que o teto possa ser configurado antes da execução. Por isso, em *Opções avançadas* ou por CLI, o usuário pode fixar um **teto manual** (de 0 a 0,50) que substitui o cálculo. Ao acabar o saldo, a compra é bloqueada antes da assinatura; só um clique em Adicionar fundos aumenta o limite. É assim que rodam os cenários obrigatórios com 0,05 e 0,03. Zero desativa compras (e a tarefa não puxa fundos de tarefas anteriores).
 
 ### 4.4 Controles do backend (valem em todos os casos)
 

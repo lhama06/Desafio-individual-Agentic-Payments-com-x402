@@ -114,3 +114,66 @@ export function itensDeDisponibilidade(respostas: readonly unknown[]): Obj[] {
     return Array.isArray(lista) ? lista.map(obj) : [];
   });
 }
+
+const ROTA_TRAJETO = '/mobilidade/tempo-de-trajeto';
+
+/**
+ * Faixa de horário do modelo de trânsito do seller: carro e ônibus ficam mais lentos no pico
+ * (07h–09h e 17h–19h); a pé o tempo é o mesmo a qualquer hora.
+ */
+export function faixaDoHorario(horario: string, modo: string): string {
+  if (modo === 'a-pe') return 'qualquer';
+  const [h = 'x', m = 'x'] = horario.split(':');
+  const min = Number(h) * 60 + Number(m);
+  if (!Number.isFinite(min)) return horario;
+  return (min >= 420 && min < 540) || (min >= 1020 && min < 1140) ? 'pico' : 'normal';
+}
+
+/**
+ * Trecho já comprado nesta tarefa com o mesmo destino e meio de transporte, nos dois sentidos
+ * (a distância é a mesma) e na mesma faixa de horário: o tempo seria igual, então não se paga
+ * de novo. Devolve o dado ajustado ao sentido e ao horário pedidos.
+ */
+export function trajetoReaproveitavel(
+  compradas: readonly { rota: string; dados: unknown }[],
+  p: Record<string, string | number>,
+): Obj | undefined {
+  const modo = String(p.modo ?? '');
+  const horario = String(p.horario ?? '');
+  for (const c of compradas) {
+    if (c.rota !== ROTA_TRAJETO) continue;
+    const d = obj(c.dados);
+    const origem = obj(d.origem);
+    const para = obj(d.para);
+    if (d.destino !== p.destino || d.modo !== modo) continue;
+    const mesmo = origem.id === p.origem && para.id === p.para;
+    const inverso = origem.id === p.para && para.id === p.origem;
+    if (!mesmo && !inverso) continue;
+    if (
+      faixaDoHorario(typeof d.horario_saida === 'string' ? d.horario_saida : '', modo) !==
+      faixaDoHorario(horario, modo)
+    ) {
+      continue;
+    }
+    return {
+      ...d,
+      origem: mesmo ? origem : para,
+      para: mesmo ? para : origem,
+      horario_saida: horario,
+    };
+  }
+  return undefined;
+}
+
+/** Distância em linha reta entre dois pontos do destino (coordenadas grátis do /destinos). */
+export function linhaReta(destinos: unknown, destino: string, de: string, ate: string) {
+  const pontos = pontosDoDestino(destinos, destino);
+  const a = pontos.find((x) => x.id === de);
+  const b = pontos.find((x) => x.id === ate);
+  if (!a || !b) return undefined;
+  return {
+    de: a.nome,
+    ate: b.nome,
+    distancia_linha_reta_km: Math.round(distanciaMetros(a, b) / 100) / 10,
+  };
+}

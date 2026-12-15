@@ -4,6 +4,12 @@ import { fetchAuthSession } from 'aws-amplify/auth';
 import { useRef, useState } from 'react';
 import type { AppConfig } from '../lib/config';
 import { lerEventos, type Evento } from '../lib/eventos';
+import {
+  mensagemDeErroFundos,
+  type RespostaFundos,
+  textoDosFundos,
+  type ValorFundos,
+} from '../lib/fundos';
 import { montarFichas, ordenarPelaResposta, type Ficha, type FichaHospedagem } from '../lib/fichas';
 import {
   type Cancelamento,
@@ -40,6 +46,7 @@ export function Chat({ config }: { config: AppConfig }) {
   const [tetoManual, setTetoManual] = useState('');
   const [reservando, setReservando] = useState<FichaHospedagem>();
   const [reservadas, setReservadas] = useState<Record<string, EstadoReserva>>({});
+  const [adicionando, setAdicionando] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
 
   function reiniciar() {
@@ -50,6 +57,44 @@ export function Chat({ config }: { config: AppConfig }) {
     setReservando(undefined);
     setReservadas({});
     setErro('');
+  }
+
+  /**
+   * Adicionar fundos: clique autenticado (token Cognito) com valor fixo. Cada clique tem um
+   * pedidoId próprio, então um reenvio do mesmo pedido não soma duas vezes.
+   */
+  async function adicionarFundos(valorUsdc: ValorFundos) {
+    setErro('');
+    setAdicionando(true);
+    try {
+      const token = (await fetchAuthSession()).tokens?.idToken?.toString();
+      if (!token) throw new Error('Sessão expirada. Entre de novo.');
+      const res = await fetch(`${config.apiUrl}/fundos`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tarefaId, pedidoId: crypto.randomUUID(), valorUsdc }),
+      });
+      const corpo: unknown = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(mensagemDeErroFundos(res.status, corpo));
+      const r = corpo as RespostaFundos;
+      setTeto((t) =>
+        t
+          ? {
+              ...t,
+              usdc: r.tetoUsdc,
+              fundosUsdc: r.fundosAdicionadosUsdc,
+              disponivelUsdc: r.disponivelUsdc,
+              limiteMaximoUsdc: r.limiteMaximoUsdc,
+            }
+          : t,
+      );
+      if (!r.repetido) setMensagens((m) => [...m, { role: 'assistant', text: textoDosFundos(r) }]);
+      fim.current?.scrollIntoView({ behavior: 'smooth' });
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Não foi possível adicionar fundos.');
+    } finally {
+      setAdicionando(false);
+    }
   }
 
   /** Cancela pela API (só o dono) e conta no chat a multa, o reembolso e o que não volta. */
@@ -206,12 +251,20 @@ export function Chat({ config }: { config: AppConfig }) {
               disabled={ocupado || mensagens.length > 0}
             />
           </label>
-          <p className="dica">O teto é fixado na primeira mensagem e vale para a tarefa inteira.</p>
+          <p className="dica">
+            O teto é fixado na primeira mensagem e vale para a tarefa inteira. Para aumentar depois,
+            use Adicionar fundos no recibo (até 0,50 USDC por tarefa).
+          </p>
         </details>
         <div ref={fim} />
       </div>
       <aside className="lateral">
-        <Recibo teto={teto} recibo={recibo} />
+        <Recibo
+          teto={teto}
+          recibo={recibo}
+          onAdicionarFundos={(v) => void adicionarFundos(v)}
+          adicionando={adicionando || ocupado}
+        />
         {reservando && (
           <CartaoReserva
             key={reservando.chave}

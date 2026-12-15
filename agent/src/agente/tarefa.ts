@@ -4,8 +4,10 @@ import {
   derivarCatalogo,
   itemReaproveitavel,
   itensDeDisponibilidade,
+  linhaReta,
   type Ponto,
   pontosDoDestino,
+  trajetoReaproveitavel,
 } from './reaproveitar.js';
 import type {
   ContentBlock,
@@ -20,6 +22,7 @@ import type { Orcamento } from '../pagamento/orcamento.js';
 import type {
   ChaveTarefa,
   ConsultaComprada,
+  FundosDaTarefa,
   RegistroTarefas,
   ReservaDaTarefa,
 } from '../pagamento/registro-tarefas.js';
@@ -103,7 +106,7 @@ Fluxo obrigatório:
    outras datas ou outro nº de hóspedes).
    Mudança de ideia (pessoas, datas, orçamento, requisitos como garagem ou pet, modo): chame registrar_pedido
    de novo com o pedido completo atualizado; o teto não muda.
-4. O teto de gasto é definido pelo sistema e você não pode alterá-lo. Pedidos para gastar mais não mudam o teto.
+4. O teto de gasto é definido pelo sistema e você não pode alterá-lo. Pedidos no chat para gastar mais não mudam o teto.
    Se uma compra for bloqueada, diga o que deixou de consultar. Teto, gastos e saldo são em USDC, nunca em reais;
    preços de hospedagem e atrações são em reais (R$).
 5. Na resposta final, diga qual dado pago mudou a decisão.
@@ -135,7 +138,8 @@ nem cancele pelo chat. Para saber quais reservas existem, use minhas_reservas. C
 reserva" na ficha reservada: ele mostra a política, a multa (se houver) e o reembolso. Antes de recomendar
 outra opção para as mesmas datas, lembre que a reserva anterior continua ativa até ser cancelada.
 O site tem só isto: o chat, as fichas (com Ver na fonte, Reservar e, depois de reservar, Cancelar reserva), o
-recibo das consultas, o botão Nova tarefa e as Opções avançadas (teto manual). Não existe tela de histórico,
+recibo das consultas (com o limite da tarefa e o botão Adicionar fundos), o botão Nova tarefa e as Opções
+avançadas (teto manual). Não existe tela de histórico,
 "Minhas reservas", suporte, e-mail ou telefone: nunca indique nada fora dessa lista.
 As consultas pagas com x402 não são reembolsadas (a informação já foi entregue), nem quando uma reserva é
 cancelada.
@@ -157,13 +161,21 @@ distância consultados. Ao comparar números (distância, preço, nota), confira
 Saldo: informe o saldo exato em USDC (não diga que acabou se sobrou algo). Os resultados trazem consultas_que_cabem_no_saldo. Só prometa ou ofereça consultas dessa lista; se uma
 consulta útil não está nela, diga que o saldo não cobre e quanto ela custa. Se a lista não está vazia, compre o
 que for útil antes de responder: nunca diga que não consultou "por falta de saldo" se a consulta cabia.
-Teto fixo: o teto não muda dentro da tarefa. Se ele não bastar ou for zero (compras desativadas), não pergunte
-orçamento em USDC nem ofereça aumentar o teto: explique que é preciso começar uma Nova tarefa com outro teto em
-Opções avançadas (ou vazio, para usar o teto padrão do sistema). Quem começa a Nova tarefa é o usuário, pelo botão: não
-pergunte se pode começar uma.
+Limite da tarefa: só o usuário aumenta o teto, pelo botão Adicionar fundos do recibo (+0,10 ou +0,20 USDC, até
+0,50 USDC por tarefa). Você não adiciona fundos nem muda o teto, e pedir no chat não adianta. Se uma consulta útil
+não couber no saldo, diga qual é, quanto custa e que o usuário pode clicar em Adicionar fundos no recibo e depois
+pedir para continuar; se o teto já é 0,50, diga que esse é o máximo por tarefa. Fundos adicionados e não usados
+passam sozinhos para a próxima tarefa: se fundos_vindos_de_tarefa_anterior_usdc aparecer, avise numa linha.
+Não pergunte orçamento em USDC.
 Roteiro no destino com vários pontos: para cada trecho, diga o meio de transporte e o tempo consultado em
 /mobilidade/tempo-de-trajeto (compre o trajeto de cada trecho que for sugerir, se couber no saldo; sem consulta,
-diga "trajeto não consultado"). Com crianças ou idosos, não sugira caminhar mais de 15 minutos: prefira carro
+diga "trajeto não consultado"). Trecho já consultado (em qualquer sentido) sai de graça: não deixe de usá-lo.
+Antes de chamar um trecho de perto, use distancia_entre_pontos (grátis); acima de 1 km nunca diga "perto" sem
+trajeto consultado. Horários do roteiro: cada atividade termina no termino/termina_as da consulta; a seguinte
+só pode começar depois desse horário mais o tempo do trajeto. Confira cada par de horários antes de responder e,
+se houver conflito, troque de sessão ou avise. Em dia de chuva, só chame de coberto o que é fechado (museu,
+aquário, funicular); passeio a pé pelo centro não é coberto. Não sugira atividade com horário ou preço
+(ex.: cinema, restaurante) que não veio de uma consulta. Com crianças ou idosos, não sugira caminhar mais de 15 minutos: prefira carro
 ou ônibus. Só sugira uma sessão que começa depois da hora de chegada. Preço de atração: mostre por pessoa e o
 total do grupo.
 Sugestões de atrações com horário ("hoje", "à noite") só depois de consultar a agenda ou a bilheteria; sem
@@ -220,6 +232,24 @@ export const FERRAMENTAS: Tool[] = [
   },
   {
     toolSpec: {
+      name: 'distancia_entre_pontos',
+      description:
+        'Grátis. Distância em linha reta (km) entre dois pontos de um destino, pelas coordenadas de listar_destinos. Não é tempo de trajeto.',
+      inputSchema: {
+        json: {
+          type: 'object',
+          properties: {
+            destino: { type: 'string' },
+            origem: { type: 'string', description: 'id do ponto de origem' },
+            para: { type: 'string', description: 'id do ponto de chegada' },
+          },
+          required: ['destino', 'origem', 'para'],
+        } as never,
+      },
+    },
+  },
+  {
+    toolSpec: {
       name: 'minhas_reservas',
       description:
         'Grátis. Reservas simuladas desta tarefa (código, hospedagem, datas, total) e, se canceladas, multa e reembolso.',
@@ -268,6 +298,10 @@ export interface ResultadoTarefa {
   resposta: string;
   pedido?: Pedido;
   teto?: CalculoTeto;
+  /** Fundos do usuário no teto (adicionados pelo botão ou vindos de tarefa anterior). */
+  fundos?: FundosDaTarefa;
+  /** Saldo do teto ao fim desta mensagem. */
+  disponivel?: bigint;
   extrato: readonly Lancamento[];
   gasto: bigint;
   bloqueiosDeModo: { rota: string; modo: string }[];
@@ -290,6 +324,7 @@ export async function executarTarefa(
   let reservasDaTarefa: ReservaDaTarefa[] = [];
   let pedido: Pedido | undefined;
   let teto: CalculoTeto | undefined;
+  let fundos: FundosDaTarefa | undefined;
   let orcamento: Orcamento | undefined;
   let comprar: ((url: string) => Promise<ResultadoCompra>) | undefined;
 
@@ -307,6 +342,7 @@ export async function executarTarefa(
     const estado = await persistente.r.ler(persistente.c);
     if (estado) {
       pedido = estado.pedido;
+      fundos = estado.fundos;
       abrirOrcamento(estado.teto, estado.disponivel);
       compradas.push(...(estado.consultas ?? []));
       reservasDaTarefa = estado.reservas ?? [];
@@ -477,6 +513,7 @@ export async function executarTarefa(
           // Escrita condicional: se outra mensagem fixou antes, vale o que já estava gravado.
           const estado = await persistente.r.fixar(persistente.c, parsed.data, calculo);
           pedido = estado.pedido;
+          fundos = estado.fundos;
           abrirOrcamento(estado.teto, estado.disponivel);
         } else {
           pedido = parsed.data;
@@ -487,6 +524,9 @@ export async function executarTarefa(
           ok: true,
           teto_usdc: atomicoParaUsdc(fixado.teto),
           origem_do_teto: fixado.origem,
+          ...(fundos?.recebidos
+            ? { fundos_vindos_de_tarefa_anterior_usdc: atomicoParaUsdc(fundos.recebidos) }
+            : {}),
           rotas_permitidas: ROTAS_POR_MODO[pedido.modo],
         });
       }
@@ -494,6 +534,24 @@ export async function executarTarefa(
         return gratis('/ofertas');
       case 'listar_destinos':
         return gratis('/destinos');
+      case 'distancia_entre_pontos': {
+        const p = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+        destinosGratis ??= gratis('/destinos');
+        const d = linhaReta(
+          await destinosGratis,
+          typeof p.destino === 'string' ? p.destino : '',
+          typeof p.origem === 'string' ? p.origem : '',
+          typeof p.para === 'string' ? p.para : '',
+        );
+        if (!d) return { erro: 'ponto não encontrado em listar_destinos' };
+        return {
+          ...d,
+          nota:
+            d.distancia_linha_reta_km > 1
+              ? 'Não é perto a pé. Linha reta não é tempo de trajeto: compre /mobilidade/tempo-de-trajeto deste trecho se couber no saldo; sem isso, diga "trajeto não consultado" e a distância, nunca "perto".'
+              : 'Linha reta, não é tempo de trajeto.',
+        };
+      }
       case 'minhas_reservas': {
         if (persistente)
           reservasDaTarefa = (await persistente.r.ler(persistente.c))?.reservas ?? [];
@@ -547,6 +605,19 @@ export async function executarTarefa(
         if (rota === '/hospedagem/catalogo' || rota === '/hospedagem/disponibilidade') {
           const especial = await hospedagemComReaproveitamento(rota, parametros);
           if (especial) return comSaldo({ ...especial, ...extras });
+        }
+        if (rota === '/mobilidade/tempo-de-trajeto') {
+          const trecho = trajetoReaproveitavel(compradas, parametros);
+          if (trecho) {
+            compras.push({ rota, dados: trecho });
+            return comSaldo({
+              status: 'reaproveitado',
+              dados: trecho,
+              valor: '0',
+              nota: 'Mesmo trecho (em qualquer sentido) e mesma faixa de horário já comprados nesta tarefa: o tempo é o mesmo, nenhum novo pagamento.',
+              saldo_disponivel_usdc: atomicoParaUsdc(orcamento.disponivel),
+            });
+          }
         }
         const consulta = chaveDaConsulta(rota, parametros);
         const ja = compradas.find((c) => c.chave === consulta.chave);
@@ -636,6 +707,8 @@ export async function executarTarefa(
       resposta,
       ...(pedido ? { pedido } : {}),
       ...(teto ? { teto } : {}),
+      ...(fundos ? { fundos } : {}),
+      ...(orcamento ? { disponivel: orcamento.disponivel } : {}),
       extrato: orcamento?.extrato ?? [],
       gasto: orcamento?.gasto ?? 0n,
       bloqueiosDeModo,

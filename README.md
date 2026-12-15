@@ -75,8 +75,8 @@ O script imprime o dado comprado e o recibo com o link da transação no explora
 
 ## Agente (linha de comando)
 
-O agente usa o Bedrock (API Converse) com 4 ferramentas: `registrar_pedido`, `listar_ofertas` e `listar_destinos` (grátis)
-e `comprar_consulta` (x402). O modo vem do contexto do pedido: **dicas** (só consultas baratas), **planejar** (premium para
+O agente usa o Bedrock (API Converse) com 6 ferramentas: `registrar_pedido`, `listar_ofertas`, `listar_destinos`,
+`distancia_entre_pontos` e `minhas_reservas` (grátis) e `comprar_consulta` (x402). O modo vem do contexto do pedido: **dicas** (só consultas baratas), **planejar** (premium para
 os finalistas) e **guia_local** (a trilha original: bilheteria e trajeto). O teto vem de `TETO_USDC` (teto manual) ou,
 na AWS, do teto manual de Opções avançadas; sem ele, vale o teto padrão do backend (`TETO_PADRAO_USDC`, 0,30). O pedido que o
 modelo preenche nunca escolhe o teto: a tabela de complexidade só sugere um valor. Limite absoluto: 0,50 USDC por tarefa.
@@ -118,7 +118,17 @@ stack `<prefixo>-viagens` em `us-east-1`:
   decide o que reaproveitar. O catálogo é comprado uma vez por destino; filtro por capacidade e distância até o
   objetivo são calculados a partir das coordenadas. A disponibilidade de cada opção vale para as mesmas datas e
   qualquer grupo que caiba nela (o preço não depende do nº de hóspedes); só as opções que faltam são compradas.
-  O pedido (pessoas, datas, requisitos como garagem) é atualizado sem mudar o teto (padrão 0,30 USDC).
+  O pedido (pessoas, datas, requisitos como garagem) é atualizado sem mudar o teto (padrão 0,30 USDC). No modo
+  guia, um trecho já comprado vale nos dois sentidos e na mesma faixa de horário (o tempo é o mesmo).
+- **Adicionar fundos** `POST /fundos` (Cognito, só o dono): o recibo mostra o limite da tarefa, o máximo de 0,50 USDC
+  e os botões **Adicionar fundos +0,10 / +0,20**; quando uma compra é barrada pelo limite, aparece um aviso no recibo.
+  Só o clique autenticado aumenta o limite (nem o modelo nem o texto do chat). A escrita é condicional e idempotente
+  (cada clique tem um `pedidoId`; repetir não soma de novo) e fica no ledger da tarefa (`fundos_adicionados`).
+  Os fundos adicionados e não usados passam **na hora** para a próxima tarefa do usuário, quando ela começa, numa
+  transação do DynamoDB (`fundos_transferidos` / `fundos_recebidos`), até completar 0,50; o que não cabe fica
+  guardado para a seguinte. O teto padrão não passa adiante, só o que o usuário adicionou. Na demo o crédito é
+  simulado; na versão comercial seria vendido por PIX ou cartão, e a carteira KMS da empresa continua pagando as
+  APIs em USDC.
 - **Destinos de vitrine:** Santos, Florianópolis, Rio de Janeiro, Campos do Jordão, Gramado e Bariloche, com
   hospedagens, atrações, trajetos, estilos e clima por época. Bariloche (Argentina) tem preços convertidos para BRL.
 - **Frontend** em S3 + CloudFront (modo `full`): `deploy.mjs` roda `npm ci` + `npm run build` em `frontend/`,

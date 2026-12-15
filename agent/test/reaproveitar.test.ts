@@ -3,9 +3,12 @@ import {
   ajustarItem,
   derivarCatalogo,
   distanciaMetros,
+  faixaDoHorario,
   itemReaproveitavel,
   itensDeDisponibilidade,
+  linhaReta,
   pontosDoDestino,
+  trajetoReaproveitavel,
 } from '../src/agente/reaproveitar.js';
 
 const praia = { id: 'praia', nome: 'Praia', lat: -23.968, lon: -46.332 };
@@ -82,5 +85,68 @@ describe('reaproveitamento da disponibilidade', () => {
       { outra: true },
     ]);
     expect(lista.map((x) => (x.preco as { total: number }).total)).toEqual([2, 1]);
+  });
+});
+
+describe('trajeto reaproveitado', () => {
+  const comprado = {
+    rota: '/mobilidade/tempo-de-trajeto',
+    dados: {
+      destino: 'florianopolis',
+      origem: { id: 'joaquina', nome: 'Praia da Joaquina' },
+      para: { id: 'centro', nome: 'Centro' },
+      horario_saida: '10:00',
+      modo: 'onibus',
+      distancia_km: 18,
+      duracao_min: 82,
+      horario_pico: false,
+    },
+  };
+  const pedido = { destino: 'florianopolis', origem: 'centro', para: 'joaquina', modo: 'onibus' };
+
+  it('mesmo trecho no sentido inverso e na mesma faixa: não paga de novo', () => {
+    const t = trajetoReaproveitavel([comprado], { ...pedido, horario: '14:30' });
+    expect(t).toMatchObject({
+      origem: { id: 'centro' },
+      para: { id: 'joaquina' },
+      horario_saida: '14:30',
+      duracao_min: 82,
+    });
+  });
+
+  it('outra faixa (pico), outro modo ou outro trecho: compra', () => {
+    expect(trajetoReaproveitavel([comprado], { ...pedido, horario: '17:30' })).toBeUndefined();
+    expect(
+      trajetoReaproveitavel([comprado], { ...pedido, modo: 'carro', horario: '10:00' }),
+    ).toBeUndefined();
+    expect(
+      trajetoReaproveitavel([comprado], { ...pedido, para: 'lagoa', horario: '10:00' }),
+    ).toBeUndefined();
+  });
+
+  it('a pé, o horário não muda o tempo', () => {
+    expect(faixaDoHorario('08:00', 'a-pe')).toBe(faixaDoHorario('12:00', 'a-pe'));
+    expect(faixaDoHorario('08:00', 'carro')).toBe('pico');
+    expect(faixaDoHorario('12:00', 'carro')).toBe('normal');
+  });
+
+  it('distância em linha reta pelos pontos grátis', () => {
+    const destinos = {
+      destinos: [
+        {
+          id: 'x',
+          pontos: [
+            { id: 'a', nome: 'A', lat: -27.6, lon: -48.5 },
+            { id: 'b', nome: 'B', lat: -27.5, lon: -48.5 },
+          ],
+        },
+      ],
+    };
+    expect(linhaReta(destinos, 'x', 'a', 'b')).toEqual({
+      de: 'A',
+      ate: 'B',
+      distancia_linha_reta_km: 11.1,
+    });
+    expect(linhaReta(destinos, 'x', 'a', 'z')).toBeUndefined();
   });
 });
