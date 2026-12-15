@@ -47,12 +47,14 @@ export function Chat({ config }: { config: AppConfig }) {
   const [reservando, setReservando] = useState<FichaHospedagem>();
   const [reservadas, setReservadas] = useState<Record<string, EstadoReserva>>({});
   const [adicionando, setAdicionando] = useState(false);
+  const [cenario, setCenario] = useState<Resposta['cenario']>();
   const fim = useRef<HTMLDivElement>(null);
 
   function reiniciar() {
     setTarefaId(novaTarefa());
     setMensagens([]);
     setTeto(undefined);
+    setCenario(undefined);
     setRecibo(undefined);
     setReservando(undefined);
     setReservadas({});
@@ -149,6 +151,7 @@ export function Chat({ config }: { config: AppConfig }) {
         else if (e.type === 'resposta') {
           setMensagens((m) => [...m, { role: 'assistant', text: e.text }]);
           if (e.teto) setTeto(e.teto);
+          if (e.cenario) setCenario(e.cenario);
         } else if (e.type === 'dados') {
           const novas = montarFichas(e.compras, config.sellerUrl);
           setMensagens((m) => {
@@ -199,6 +202,7 @@ export function Chat({ config }: { config: AppConfig }) {
                   onReservar={setReservando}
                   onCancelar={cancelar}
                   reservadas={reservadas}
+                  cenario={cenario}
                 />
               )}
             </li>

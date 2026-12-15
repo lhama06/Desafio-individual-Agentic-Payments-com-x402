@@ -33,6 +33,8 @@ export type Evento =
       type: 'resposta';
       text: string;
       modo?: string;
+      /** Datas e grupo do pedido atual: a interface desativa Reservar em fichas de outro cenário. */
+      cenario?: { checkin?: string; checkout?: string; pessoas?: number };
       teto?: {
         usdc: string;
         origem: string;
@@ -82,7 +84,16 @@ export async function processarInvocacao(
   emit({
     type: 'resposta',
     text: r.resposta,
-    ...(r.pedido ? { modo: r.pedido.modo } : {}),
+    ...(r.pedido
+      ? {
+          modo: r.pedido.modo,
+          cenario: {
+            ...(r.pedido.checkin ? { checkin: r.pedido.checkin } : {}),
+            ...(r.pedido.checkout ? { checkout: r.pedido.checkout } : {}),
+            ...(r.pedido.pessoas ? { pessoas: r.pedido.pessoas } : {}),
+          },
+        }
+      : {}),
     ...(r.teto
       ? {
           teto: {

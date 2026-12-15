@@ -511,6 +511,7 @@ describe('executarTarefa', () => {
     expect(p).toContain('neve de verdade, sugira Bariloche');
     expect(p).toContain('nunca diga "perto" sem');
     expect(p).toContain('termino/termina_as');
+    expect(p).toContain('nunca "abaixo"');
     expect(p).toContain('antes de sugerir, pergunte');
     expect(p).toContain('são em USDC, nunca em reais');
     expect(p).toContain('"estacionamento" atende garagem');

@@ -14,6 +14,7 @@ export type Evento =
       type: 'resposta';
       text: string;
       modo?: string;
+      cenario?: { checkin?: string; checkout?: string; pessoas?: number };
       teto?: {
         usdc: string;
         origem: string;

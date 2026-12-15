@@ -110,7 +110,9 @@ stack `<prefixo>-viagens` em `us-east-1`:
 - **DynamoDB** `<prefixo>-viagens-tarefas`: teto e saldo por tarefa, com reservas por escrita condicional.
 - **Reserva simulada** `POST /reservas` (Cognito): botão **Reservar** na ficha abre o cartão de confirmação com o
   escopo; a Lambda só aceita opções consultadas na tarefa e confere o preço de novo. Nada é cobrado. Outra
-  reserva ativa nas mesmas datas gera um aviso com confirmação (o grupo pode querer 2 unidades).
+  reserva ativa nas mesmas datas gera um aviso com confirmação (o grupo pode querer 2 unidades). Fichas de um cenário
+  anterior (o usuário mudou datas ou nº de pessoas) ficam marcadas e sem Reservar; a Lambda também recusa
+  (`cenario_desatualizado`).
 - **Cancelamento simulado** `POST /reservas/cancelar` (Cognito, só o dono): botão **Cancelar reserva** na ficha. A
   política de cada opção aparece na ficha antes de reservar (hotel: grátis até 48 h antes, depois 1 diária; demais:
   grátis até 7 dias antes, depois 50%). O chat mostra a multa, o reembolso e que as consultas x402 não voltam.

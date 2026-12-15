@@ -28,6 +28,30 @@ function condicaoFalhou(e: unknown): boolean {
   return (e as { name?: string }).name === 'ConditionalCheckFailedException';
 }
 
+/** Datas e grupo do pedido atual da tarefa (o agente atualiza a cada mudança de ideia). */
+export interface CenarioDoPedido {
+  checkin?: string;
+  checkout?: string;
+  pessoas?: number;
+}
+
+/**
+ * Itens cujas datas ou nº de hóspedes não batem com o pedido atual. Campos ausentes no pedido
+ * não restringem (ex.: pedido sem datas fechadas).
+ */
+export function foraDoCenario(
+  itens: readonly { id: string; checkin: string; checkout: string; hospedes: number }[],
+  cenario: CenarioDoPedido | undefined,
+): { id: string; checkin: string; checkout: string; hospedes: number }[] {
+  if (!cenario) return [];
+  return itens.filter(
+    (i) =>
+      (cenario.checkin !== undefined && i.checkin !== cenario.checkin) ||
+      (cenario.checkout !== undefined && i.checkout !== cenario.checkout) ||
+      (cenario.pessoas !== undefined && i.hospedes !== cenario.pessoas),
+  );
+}
+
 export async function processarReserva(
   deps: DepsReserva,
   userId: string | undefined,
@@ -50,12 +74,19 @@ export async function processarReserva(
     new GetCommand({ TableName: deps.tabela, Key: chave, ConsistentRead: true }),
   )) as unknown as {
     Item?: {
+      pedido?: CenarioDoPedido;
       ofertas?: OfertaReservavel[];
       reservaItens?: Set<string>;
       reservas?: ReservaGravada[];
     };
   };
   if (!lido.Item) return { status: 404, corpo: { erro: 'tarefa_nao_encontrada' } };
+
+  // Ficha de um cenário anterior (o usuário mudou datas ou nº de pessoas depois): não reserva.
+  const antigos = foraDoCenario(pedido.itens, lido.Item.pedido);
+  if (antigos.length) {
+    return { status: 409, corpo: { erro: 'cenario_desatualizado', detalhes: antigos } };
+  }
 
   // A mesma opção (hospedagem, datas) só pode ser reservada uma vez por tarefa.
   const chavesItens = pedido.itens.map((i) => `${i.tipo}#${i.id}#${i.checkin}#${i.checkout}`);

@@ -225,3 +225,26 @@ export function ordenarPelaResposta(fichas: readonly Ficha[], resposta: string):
     .sort((a, b) => a.p - b.p || a.i - b.i)
     .map((x) => x.f);
 }
+
+/** Datas e grupo do pedido atual da tarefa (vêm na resposta do agente). */
+export interface Cenario {
+  checkin?: string;
+  checkout?: string;
+  pessoas?: number;
+}
+
+/**
+ * Ficha de um cenário anterior: o usuário mudou datas ou nº de pessoas depois dela. O botão
+ * Reservar fica desativado (o backend também recusa com `cenario_desatualizado`).
+ */
+export function fichaDesatualizada(
+  reservavel: FichaHospedagem['reservavel'],
+  cenario: Cenario | undefined,
+): boolean {
+  if (!reservavel || !cenario) return false;
+  return (
+    (cenario.checkin !== undefined && reservavel.checkin !== cenario.checkin) ||
+    (cenario.checkout !== undefined && reservavel.checkout !== cenario.checkout) ||
+    (cenario.pessoas !== undefined && reservavel.hospedes !== cenario.pessoas)
+  );
+}

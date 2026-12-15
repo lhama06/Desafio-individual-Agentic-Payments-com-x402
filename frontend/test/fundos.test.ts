@@ -6,6 +6,8 @@ import {
   tetoBase,
   textoDosFundos,
 } from '../src/lib/fundos';
+import { fichaDesatualizada } from '../src/lib/fichas';
+import { mensagemDeErro } from '../src/lib/reserva';
 
 describe('Adicionar fundos', () => {
   it('só ativa os valores que cabem até 0,50 por tarefa', () => {
@@ -54,5 +56,21 @@ describe('Adicionar fundos', () => {
     expect(t).toContain('+0.10 USDC');
     expect(t).toContain('0.40 USDC, de no máximo 0.50');
     expect(t).toContain('próxima tarefa');
+  });
+});
+
+describe('fichas de cenário anterior', () => {
+  const r = { id: 'h1', checkin: '2027-01-10', checkout: '2027-01-17', hospedes: 4 };
+  it('desativa Reservar quando datas ou grupo mudaram', () => {
+    expect(
+      fichaDesatualizada(r, { checkin: '2027-01-10', checkout: '2027-01-17', pessoas: 4 }),
+    ).toBe(false);
+    expect(
+      fichaDesatualizada(r, { checkin: '2027-01-10', checkout: '2027-01-17', pessoas: 2 }),
+    ).toBe(true);
+    expect(fichaDesatualizada(r, { checkin: '2027-01-12', checkout: '2027-01-17' })).toBe(true);
+    expect(fichaDesatualizada(r, {})).toBe(false);
+    expect(fichaDesatualizada(r, undefined)).toBe(false);
+    expect(mensagemDeErro(409, { erro: 'cenario_desatualizado' })).toMatch(/cenário anterior/);
   });
 });

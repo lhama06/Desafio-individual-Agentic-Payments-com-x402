@@ -89,7 +89,8 @@ describe('processarInvocacao', () => {
     expect(eventos[1]).toMatchObject({
       text: 'pronto',
       modo: 'guia_local',
-      teto: { usdc: '0.07', origem: 'calculado' },
+      cenario: {},
+      teto: { usdc: '0.07', origem: 'calculado', limiteMaximoUsdc: '0.50' },
     });
     expect(eventos[3]).toMatchObject({
       gastoUsdc: '0.03',

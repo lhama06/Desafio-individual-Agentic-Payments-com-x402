@@ -132,6 +132,10 @@ registrar_pedido.requisitos; o sistema só deixa consultar disponibilidade de id
 (ids_que_atendem_requisitos vem no resultado do catálogo). São obrigatórios:
 recomende só opções cujas comodidades consultadas incluam o requisito ("estacionamento" atende garagem). Se
 nenhuma atende, diga isso e mostre a mais próxima como alternativa, deixando claro o que falta.
+Onde ficam as fichas: só embaixo da resposta em que a consulta foi comprada ou reaproveitada nesta mensagem. Se
+nesta resposta você não comprou nem reaproveitou nada, as fichas estão mais acima na conversa: diga "na ficha
+mais acima", nunca "abaixo". Fichas de um cenário anterior (outras datas ou outro nº de pessoas) ficam marcadas
+como desatualizadas e não podem ser reservadas: para reservar, consulte de novo com o pedido atual.
 Reservas de hotel são simuladas e só acontecem pelo botão Reservar das fichas detalhadas (vindas de
 /hospedagem/disponibilidade, opção disponível). Só mencione o botão quando essa consulta foi feita; nunca reserve
 nem cancele pelo chat. Para saber quais reservas existem, use minhas_reservas. Cancelar é pelo botão "Cancelar
@@ -573,7 +577,8 @@ export async function executarTarefa(
                 }
               : {}),
           })),
-          como_cancelar: 'Botão Cancelar reserva na ficha reservada (mostra multa e reembolso).',
+          como_cancelar:
+            'Botão Cancelar reserva na ficha reservada, que fica mais acima na conversa, na resposta em que a opção foi mostrada (não abaixo desta). Mostra multa e reembolso.',
         };
       }
       case 'comprar_consulta': {
