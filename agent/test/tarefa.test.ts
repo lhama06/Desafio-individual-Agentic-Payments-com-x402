@@ -6,6 +6,7 @@ import {
   executarTarefa,
   FERRAMENTAS,
   filtrarPorRequisitos,
+  regraDeAtracao,
   promptDoSistema,
   type TarefaDeps,
 } from '../src/agente/tarefa.js';
@@ -645,6 +646,7 @@ describe('executarTarefa', () => {
     expect(p).toContain('nunca "abaixo"');
     expect(p).toContain('nunca chame isso de "erro técnico"');
     expect(p).toContain('saldo 0,08 cobre uma de 0,03');
+    expect(p).toContain('Uma recusa num item não impede os outros');
     expect(p).toContain('antes de sugerir, pergunte');
     expect(p).toContain('são em USDC, nunca em reais');
     expect(p).toContain('"estacionamento" atende garagem');
@@ -954,6 +956,138 @@ describe('executarTarefa', () => {
     expect(visto).toContain('Cancelar reserva');
   });
 
+  it('reteste v11: requisitos esgotados não cobram de novo, não viram "saldo" e não impedem o barco', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 'v11' };
+    const pagas: string[] = [];
+    const req = ['estacionamento', 'aceita-pets'];
+    const catalogo = {
+      destino: 'florianopolis',
+      hospedagens: ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+        id,
+        comodidades: ['a', 'b', 'c'].includes(id) ? req : ['wifi'],
+        capacidade: 4,
+      })),
+    };
+    const { d } = deps(
+      modelo([
+        {
+          tool: 'registrar_pedido',
+          input: {
+            modo: 'planejar',
+            destino: 'florianopolis',
+            pessoas: 2,
+            checkin: '2027-01-03',
+            checkout: '2027-01-10',
+            quer_hospedagem: true,
+            quer_atracoes: true,
+            requisitos: req,
+          },
+        },
+        {
+          tool: 'comprar_consulta',
+          input: {
+            rota: '/hospedagem/catalogo',
+            parametros: { destino: 'florianopolis' },
+            motivo: 'triagem',
+          },
+        },
+        ...['a,b,c', 'd,e'].map((ids) => ({
+          tool: 'comprar_consulta',
+          input: {
+            rota: '/hospedagem/disponibilidade',
+            parametros: {
+              destino: 'florianopolis',
+              ids,
+              checkin: '2027-01-03',
+              checkout: '2027-01-10',
+              hospedes: 2,
+            },
+            motivo: 'outras hospedagens',
+          },
+        })),
+        {
+          tool: 'comprar_consulta',
+          input: {
+            rota: '/agenda/cotacoes',
+            parametros: { destino: 'florianopolis', atracao: 'barco', data_inicio: '2027-01-04' },
+            motivo: 'preço do barco',
+          },
+        },
+        { texto: 'ok' },
+      ]).converse,
+      { registro, tarefa, tetoManual: 0n },
+    );
+    const comprador = d.criarComprador;
+    d.criarComprador = (o, r) => {
+      const comprar = comprador(o, r);
+      return async (url) => {
+        pagas.push(new URL(url).pathname);
+        const res = await comprar(url);
+        if (res.status !== 'pago') return res;
+        const q = new URL(url).searchParams;
+        if (url.includes('/hospedagem/catalogo')) return { ...res, dados: catalogo };
+        if (url.includes('/hospedagem/disponibilidade')) {
+          return {
+            ...res,
+            dados: {
+              hospedagens: (q.get('ids') ?? '').split(',').map((id) => ({
+                id,
+                encontrado: true,
+                disponivel: true,
+                datas: { checkin: q.get('checkin'), checkout: q.get('checkout') },
+                hospedes: 2,
+                preco: { total: 900 },
+                estrutura: { capacidade_max: 4 },
+              })),
+            },
+          };
+        }
+        return res;
+      };
+    };
+    // Teto manual 0 e depois +0,10, como no reteste: a tarefa já existe com o pedido.
+    await registro.fixar(tarefa, { modo: 'planejar', destino: 'florianopolis' } as never, {
+      teto: 0n,
+      itens: [],
+      origem: 'manual',
+    });
+    registro.adicionarFundos(tarefa, usdcParaAtomico('0.10'));
+    const r = await executarTarefa(user('outras hospedagens com garagem e pet, e o barco'), d);
+    // catálogo + 1 disponibilidade (a,b,c) + agenda; o pedido "d,e" não paga nada.
+    expect(pagas).toEqual([
+      '/hospedagem/catalogo',
+      '/hospedagem/disponibilidade',
+      '/agenda/cotacoes',
+    ]);
+    expect(r.disponivel).toBe(50_000n);
+  });
+
+  it('atrações: só se pedidas; no planejamento, bilheteria só para os próximos 2 dias', () => {
+    const agora = new Date('2026-12-15T15:00:00Z');
+    const base = { modo: 'planejar', destino: 'santos', quer_hospedagem: true } as Pedido;
+    const agenda = { destino: 'santos', atracao: 'x', data_inicio: '2027-01-05' };
+    expect(
+      regraDeAtracao('/agenda/cotacoes', agenda, { ...base, quer_atracoes: false }, agora),
+    ).toMatch(/não pediu atrações/);
+    const comAtracoes = { ...base, quer_atracoes: true };
+    expect(regraDeAtracao('/agenda/cotacoes', agenda, comAtracoes, agora)).toBeUndefined();
+    expect(
+      regraDeAtracao('/bilheteria/cotacoes', { data: '2027-01-05' }, comAtracoes, agora),
+    ).toMatch(/agenda\/cotacoes/);
+    expect(
+      regraDeAtracao('/bilheteria/cotacoes', { data: '2026-12-17' }, comAtracoes, agora),
+    ).toBeUndefined();
+    expect(
+      regraDeAtracao(
+        '/bilheteria/cotacoes',
+        { data: '2027-01-05' },
+        { ...base, modo: 'guia_local', quer_atracoes: false },
+        agora,
+      ),
+    ).toBeUndefined();
+  });
+
   it('sem catálogo ou sem id que atenda, a disponibilidade é bloqueada antes de pagar', () => {
     expect(filtrarPorRequisitos('a', ['estacionamento'], [])).toHaveProperty('erro');
     const compras = [
@@ -961,6 +1095,7 @@ describe('executarTarefa', () => {
     ];
     expect(filtrarPorRequisitos('a', ['estacionamento'], compras)).toEqual({
       erro: 'nenhum dos ids atende a estacionamento; os que atendem: nenhum',
+      validos: [],
     });
   });
 });

@@ -98,7 +98,8 @@ Fluxo obrigatório:
      /mobilidade/tempo-de-trajeto de local_atual até ela, para dizer quanto tempo leva.
    - planejar: /hospedagem/catalogo para filtrar; /hospedagem/disponibilidade para 3 finalistas (numa consulta só,
      ids separados por vírgula) escolhidos entre as que cumprem os requisitos pelas comodidades do catálogo;
-     agenda ou bilheteria para as atrações pedidas; trajeto só quando muda a escolha.
+     /agenda/cotacoes (barata) só para as atrações que o usuário pediu (sem pedido, não compre atrações);
+     /bilheteria/cotacoes só para hoje e os próximos 2 dias; trajeto só quando muda a escolha.
    Prefira a consulta barata quando há flexibilidade. Consultas já compradas nesta tarefa
    (consultas_ja_compradas_nesta_tarefa) saem de graça se repetidas com os mesmos parâmetros: reaproveite-as.
    O catálogo traz a capacidade de cada opção e serve para qualquer nº de pessoas; não compre outro catálogo
@@ -169,6 +170,9 @@ Saldo maior ou igual ao preço significa que a consulta cabe (ex.: saldo 0,08 co
 Resultado com status "recusado" ou "falhou": explique ao usuário o motivo que veio no resultado (ex.: as opções não
 atendem a um requisito, parâmetro inválido) e corrija o pedido se puder; nunca chame isso de "erro técnico" nem de
 falta de saldo, e não mande adicionar fundos por causa disso.
+Uma recusa num item não impede os outros: compre os demais itens pedidos que cabem no saldo (ex.: o preço do
+barco). Se o resultado traz todas_as_opcoes_que_atendem_requisitos, diga que essas são todas as opções com os
+requisitos e não ofereça consultá-las de novo.
 Mudança no nº de pessoas: primeiro reaproveite as opções já consultadas que cabem no novo grupo (saem de graça, em
 ids_reaproveitados_sem_pagar); só consulte opções novas se nenhuma servir ou se o usuário pedir outras.
 Limite da tarefa: só o usuário aumenta o teto, pelo botão Adicionar fundos do recibo (+0,10 ou +0,20 USDC, até
@@ -595,6 +599,7 @@ export async function executarTarefa(
         if (!parsed.success) return { erro: 'consulta inválida', detalhes: parsed.error.issues };
         const { rota, parametros } = parsed.data;
         let removidos: string[] = [];
+        let opcoesDoRequisito: Record<string, unknown> = {};
         if (!ROTAS_POR_MODO[pedido.modo].includes(rota)) {
           bloqueiosDeModo.push({ rota, modo: pedido.modo });
           return {
@@ -603,6 +608,13 @@ export async function executarTarefa(
             nao_e_saldo: 'Nada foi cobrado; não é falta de saldo nem erro técnico.',
           };
         }
+        const atracao = regraDeAtracao(rota, parametros, pedido, deps.agora?.() ?? new Date());
+        if (atracao)
+          return comSaldo({
+            status: 'recusado',
+            motivo: atracao,
+            nao_e_saldo: 'Nada foi cobrado; não é falta de saldo.',
+          });
         // Requisitos do usuário (ex.: garagem) filtram os finalistas no código, antes de pagar.
         if (rota === '/hospedagem/disponibilidade' && pedido.requisitos?.length) {
           const filtro = filtrarPorRequisitos(
@@ -610,18 +622,54 @@ export async function executarTarefa(
             pedido.requisitos,
             compradas,
           );
-          if ('erro' in filtro) {
+          if ('erro' in filtro && !filtro.validos.length) {
             return comSaldo({
               status: 'recusado',
               motivo: `requisitos do usuário (${pedido.requisitos.join(', ')}): ${filtro.erro}`,
               nao_e_saldo:
-                'Nada foi cobrado; não é falta de saldo nem erro técnico. Escolha ids que atendem aos requisitos.',
+                'Nada foi cobrado; não é falta de saldo nem erro técnico. Diga ao usuário que nenhuma opção do destino atende.',
             });
           }
-          parametros.ids = filtro.ids.join(',');
-          removidos = filtro.removidos;
+          if ('erro' in filtro) {
+            // Os ids pedidos não atendem: no lugar, as opções que atendem, primeiro as ainda não
+            // consultadas para estas datas e grupo. As já consultadas saem de graça.
+            const consultados = new Set(
+              itensDeDisponibilidade(
+                compradas.filter((c) => c.rota === rota).map((c) => c.dados),
+              ).flatMap((x) =>
+                typeof x.id === 'string' &&
+                itemReaproveitavel(x, {
+                  checkin: String(parametros.checkin ?? ''),
+                  checkout: String(parametros.checkout ?? ''),
+                  hospedes: Number(parametros.hospedes) || 0,
+                })
+                  ? [x.id]
+                  : [],
+              ),
+            );
+            const novos = filtro.validos.filter((id) => !consultados.has(id));
+            const escolhidos = [
+              ...novos,
+              ...filtro.validos.filter((id) => consultados.has(id)),
+            ].slice(0, 3);
+            removidos = String(parametros.ids ?? '')
+              .split(',')
+              .map((x) => x.trim())
+              .filter(Boolean);
+            parametros.ids = escolhidos.join(',');
+            opcoesDoRequisito = {
+              todas_as_opcoes_que_atendem_requisitos: filtro.validos,
+              nota: novos.length
+                ? `Os ids pedidos não atendem a ${pedido.requisitos.join(', ')}; foram usadas as opções que atendem.`
+                : `Não existem outras opções neste destino com ${pedido.requisitos.join(', ')}: estas ${String(filtro.validos.length)} são todas, já consultadas, e nada foi cobrado de novo. Diga isso ao usuário e não ofereça consultá-las de novo; siga com os outros itens pedidos.`,
+            };
+          } else {
+            parametros.ids = filtro.ids.join(',');
+            removidos = filtro.removidos;
+          }
         }
         const extras = {
+          ...opcoesDoRequisito,
           ...(removidos.length ? { ids_removidos_por_nao_atender_requisitos: removidos } : {}),
         };
         if (rota === '/hospedagem/catalogo' || rota === '/hospedagem/disponibilidade') {
@@ -790,11 +838,12 @@ export function filtrarPorRequisitos(
   ids: string,
   requisitos: readonly string[],
   compras: readonly { rota: string; dados: unknown }[],
-): { ids: string[]; removidos: string[] } | { erro: string } {
+): { ids: string[]; removidos: string[] } | { erro: string; validos: string[] } {
   const catalogos = compras.filter((c) => c.rota === '/hospedagem/catalogo');
   if (!catalogos.length) {
     return {
       erro: `consulte /hospedagem/catalogo antes, para filtrar por: ${requisitos.join(', ')}`,
+      validos: [],
     };
   }
   const validos = new Set(catalogos.flatMap((c) => atendemRequisitos(c.dados, requisitos)));
@@ -807,9 +856,38 @@ export function filtrarPorRequisitos(
   if (!manter.length) {
     return {
       erro: `nenhum dos ids atende a ${requisitos.join(', ')}; os que atendem: ${[...validos].join(', ') || 'nenhum'}`,
+      validos: [...validos],
     };
   }
   return { ids: manter, removidos };
+}
+
+/**
+ * Atrações só quando o usuário pediu (quer_atracoes) ou está no destino (guia_local). No
+ * planejamento, a bilheteria (premium, vagas agora) só vale para hoje e os próximos 2 dias;
+ * para datas mais longe, a agenda (barata) responde preço e sessões.
+ */
+export function regraDeAtracao(
+  rota: string,
+  parametros: Record<string, string | number>,
+  pedido: Pedido,
+  agora: Date,
+): string | undefined {
+  const atracao = rota === '/agenda/cotacoes' || rota === '/bilheteria/cotacoes';
+  if (!atracao || pedido.modo === 'guia_local') return undefined;
+  if (!pedido.quer_atracoes) {
+    return 'o usuário não pediu atrações: não compre agenda nem bilheteria sem ele pedir (se ele pedir, registre quer_atracoes)';
+  }
+  if (rota === '/bilheteria/cotacoes' && pedido.modo === 'planejar') {
+    const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora);
+    const limite = new Date(`${hoje}T12:00:00Z`);
+    limite.setUTCDate(limite.getUTCDate() + 2);
+    const data = String(parametros.data ?? '');
+    if (data > limite.toISOString().slice(0, 10)) {
+      return 'bilheteria (0,03, vagas agora) só para hoje e os próximos 2 dias; para datas mais longe use /agenda/cotacoes (0,01), que traz preço e sessões';
+    }
+  }
+  return undefined;
 }
 
 function bigintReplacer(_k: string, v: unknown) {
