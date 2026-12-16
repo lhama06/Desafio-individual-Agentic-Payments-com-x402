@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { findDestino } from '../src/data/destinos.js';
 import { disponibilidadeHospedagem, listarHospedagens } from '../src/data/hospedagens.js';
-import { processarCancelamento, processarReserva } from '../src/reservas/processar.js';
+import {
+  foraDoCenario,
+  processarCancelamento,
+  processarReserva,
+} from '../src/reservas/processar.js';
 import {
   avaliarReserva,
   calcularCancelamento,
@@ -275,5 +279,27 @@ describe('CORS das reservas', () => {
     const lista = 'https://d1.cloudfront.net,http://127.0.0.1:4173';
     expect(origemPermitida(lista, 'http://127.0.0.1:4173')).toBe('http://127.0.0.1:4173');
     expect(origemPermitida(lista, undefined)).toBe('https://d1.cloudfront.net');
+  });
+});
+
+describe('cenário desatualizado', () => {
+  it('ficha de outras datas ou outro grupo não é reservada; a do pedido atual é', async () => {
+    const o = ofertaDisponivel();
+    const antigo = { checkin: o.checkin, checkout: o.checkout, pessoas: o.hospedes + 2 };
+    const doc = docFalso([() => ({ Item: { pedido: antigo, ofertas: [o] } })]);
+    const r = await processarReserva(deps(doc), 'u1', JSON.stringify(pedido(o)));
+    expect(r).toMatchObject({ status: 409, corpo: { erro: 'cenario_desatualizado' } });
+    expect(doc.comandos).toHaveLength(1);
+
+    const atual = { checkin: o.checkin, checkout: o.checkout, pessoas: o.hospedes };
+    const doc2 = docFalso([() => ({ Item: { pedido: atual, ofertas: [o] } }), () => ({})]);
+    expect((await processarReserva(deps(doc2), 'u1', JSON.stringify(pedido(o)))).status).toBe(201);
+  });
+
+  it('pedido sem datas ou sem grupo não restringe', () => {
+    const i = [{ id: 'a', checkin: '2027-01-15', checkout: '2027-01-17', hospedes: 2 }];
+    expect(foraDoCenario(i, undefined)).toEqual([]);
+    expect(foraDoCenario(i, {})).toEqual([]);
+    expect(foraDoCenario(i, { checkout: '2027-01-18' })).toHaveLength(1);
   });
 });

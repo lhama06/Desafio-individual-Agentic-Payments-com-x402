@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { CalculoTeto } from '../src/agente/pedido.js';
-import { criarRegistroDynamo, criarRegistroEmMemoria } from '../src/pagamento/registro-tarefas.js';
+import {
+  criarRegistroDynamo,
+  criarRegistroEmMemoria,
+  valorTransferivel,
+} from '../src/pagamento/registro-tarefas.js';
 
 const chave = { userId: 'u1', tarefaId: 't1' };
 const pedido = { modo: 'dicas', destino: 'santos', pessoas: 2 } as never;
@@ -48,6 +52,111 @@ describe('registro de tarefas no DynamoDB', () => {
     expect(estado.disponivel).toBe(50_000n);
     expect(doc.comandos[0]?.nome).toBe('PutCommand');
     expect(doc.comandos[0]?.input.ConditionExpression).toBe('attribute_not_exists(userId)');
+  });
+
+  it('tarefa nova recebe na hora os fundos não usados das anteriores, numa transação', async () => {
+    const doc = docFalso([
+      () => ({}),
+      () => ({
+        Items: [
+          { tarefaId: 'velha2', fundosExtra: 200_000, disponivel: 50_000, criadoEm: '2026-12-15' },
+          { tarefaId: 'velha1', fundosExtra: 100_000, disponivel: 300_000, criadoEm: '2026-12-14' },
+        ],
+      }),
+      () => ({}),
+      () => ({}),
+      () => ({
+        Item: {
+          ...item,
+          teto: 300_000 + 150_000,
+          disponivel: 450_000,
+          fundosExtra: 150_000,
+          fundosRecebidos: 150_000,
+        },
+      }),
+    ]);
+    const padrao: CalculoTeto = { teto: 300_000n, itens: [], origem: 'padrao' };
+    const estado = await criarRegistroDynamo('t', doc, () => new Date(0)).fixar(
+      { userId: 'u1', tarefaId: 'nova' },
+      pedido,
+      padrao,
+    );
+    expect(doc.comandos.map((c) => c.nome)).toEqual([
+      'PutCommand',
+      'QueryCommand',
+      'TransactWriteCommand',
+      'TransactWriteCommand',
+      'GetCommand',
+    ]);
+    // O DynamoDB recusa atributo de chave no filtro (bug do reteste v9): só atributos comuns.
+    const filtro = String(doc.comandos[1]?.input.FilterExpression);
+    expect(filtro).not.toMatch(/tarefaId|userId/);
+    // Mais antiga primeiro: da velha1 passa a sobra dos fundos (0,10), não o teto padrão dela.
+    const t1 = doc.comandos[2]?.input as {
+      TransactItems: {
+        Update: {
+          Key: unknown;
+          ConditionExpression: string;
+          ExpressionAttributeValues: Record<string, unknown>;
+        };
+      }[];
+    };
+    expect(t1.TransactItems[0]?.Update.Key).toEqual({ userId: 'u1', tarefaId: 'velha1' });
+    expect(t1.TransactItems[0]?.Update.ConditionExpression).toBe(
+      'disponivel >= :v AND fundosExtra >= :v',
+    );
+    expect(t1.TransactItems[0]?.Update.ExpressionAttributeValues[':v']).toBe(100_000);
+    expect(t1.TransactItems[1]?.Update.Key).toEqual({ userId: 'u1', tarefaId: 'nova' });
+    expect(t1.TransactItems[1]?.Update.ExpressionAttributeValues[':maxAntes']).toBe(400_000);
+    // Da velha2 só o que sobrou do saldo (0,05).
+    const t2 = doc.comandos[3]?.input as typeof t1;
+    expect(t2.TransactItems[0]?.Update.ExpressionAttributeValues[':v']).toBe(50_000);
+    expect(estado.teto.teto).toBe(450_000n);
+    expect(estado.fundos).toEqual({ extra: 150_000n, recebidos: 150_000n });
+  });
+
+  it('a própria tarefa nunca é origem, e uma falha na passagem não derruba a mensagem', async () => {
+    const doc = docFalso([
+      () => ({}),
+      () => ({ Items: [{ tarefaId: 't1', fundosExtra: 100_000, disponivel: 100_000 }] }),
+      () => ({ Item: item }),
+    ]);
+    await criarRegistroDynamo('t', doc).fixar(chave, pedido, teto);
+    expect(doc.comandos.map((c) => c.nome)).toEqual(['PutCommand', 'QueryCommand']);
+
+    const quebra = docFalso([
+      () => ({}),
+      () => {
+        throw Object.assign(new Error('filtro inválido'), { name: 'ValidationException' });
+      },
+      () => ({ Item: item }),
+    ]);
+    const estado = await criarRegistroDynamo('t', quebra).fixar(chave, pedido, teto);
+    expect(estado.teto.teto).toBe(50_000n);
+  });
+
+  it('teto manual 0 (compras desativadas) não puxa fundos de outras tarefas', async () => {
+    const doc = docFalso([() => ({})]);
+    await criarRegistroDynamo('t', doc).fixar(chave, pedido, { ...teto, teto: 0n });
+    expect(doc.comandos.map((c) => c.nome)).toEqual(['PutCommand']);
+  });
+
+  it('se outra tarefa levou a sobra antes, a transação falha e segue sem crédito duplo', async () => {
+    const doc = docFalso([
+      () => ({}),
+      () => ({ Items: [{ tarefaId: 'velha', fundosExtra: 100_000, disponivel: 100_000 }] }),
+      () => {
+        throw Object.assign(new Error('x'), { name: 'TransactionCanceledException' });
+      },
+    ]);
+    const estado = await criarRegistroDynamo('t', doc).fixar(chave, pedido, teto);
+    expect(estado.teto.teto).toBe(50_000n);
+    expect(doc.comandos).toHaveLength(3);
+  });
+
+  it('sem espaço até 0,50 nada é transferido', () => {
+    expect(valorTransferivel({ extra: 200_000n, disponivel: 200_000n }, 0n)).toBe(0n);
+    expect(valorTransferivel({ extra: 200_000n, disponivel: 300_000n }, 150_000n)).toBe(150_000n);
   });
 
   it('se a tarefa já existe, vale o teto gravado', async () => {

@@ -131,6 +131,9 @@ export function createApp(opts: SellerOptions): Express {
         nome: d.nome,
         pais: d.pais,
         moeda: d.moeda,
+        moeda_local: d.moedaLocal,
+        estilos: d.estilos,
+        clima_e_epoca: d.clima,
         pontos: d.pontos,
         atracoes: d.atracoes.map((a) => ({
           id: a.id,

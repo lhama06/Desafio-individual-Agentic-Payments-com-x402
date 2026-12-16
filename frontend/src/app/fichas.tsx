@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { brl, type Ficha, type FichaHospedagem } from '../lib/fichas';
+import {
+  brl,
+  type Cenario,
+  type Ficha,
+  type FichaHospedagem,
+  fichaDesatualizada,
+} from '../lib/fichas';
 
 /** Reserva simulada feita a partir de uma ficha. */
 export interface EstadoReserva {
@@ -14,8 +20,10 @@ function Hospedagem({
   onReservar,
   onCancelar,
   reservada,
+  cenario,
 }: {
   f: FichaHospedagem;
+  cenario?: Cenario | undefined;
   onReservar?: ((f: FichaHospedagem) => void) | undefined;
   onCancelar?: ((f: FichaHospedagem, codigo: string) => Promise<void>) | undefined;
   reservada?: EstadoReserva | undefined;
@@ -125,6 +133,11 @@ function Hospedagem({
               </span>
             )}
           </>
+        ) : f.reservavel && fichaDesatualizada(f.reservavel, cenario) ? (
+          <span className="dica">
+            Cenário anterior ({f.reservavel.checkin} a {f.reservavel.checkout},{' '}
+            {f.reservavel.hospedes} hóspede(s)): peça ao agente as opções atualizadas para reservar.
+          </span>
         ) : (
           f.reservavel &&
           onReservar && (
@@ -147,8 +160,11 @@ export function Fichas({
   onReservar,
   onCancelar,
   reservadas = {},
+  cenario,
 }: {
   fichas: Ficha[];
+  /** Pedido atual: fichas de outras datas ou outro grupo não oferecem Reservar. */
+  cenario?: Cenario | undefined;
   onReservar?: (f: FichaHospedagem) => void;
   onCancelar?: (f: FichaHospedagem, codigo: string) => Promise<void>;
   /** Chave da ficha → reserva simulada já confirmada (ou cancelada). */
@@ -166,6 +182,7 @@ export function Fichas({
             onReservar={onReservar}
             onCancelar={onCancelar}
             reservada={reservadas[f.chave]}
+            cenario={cenario}
           />
         ) : (
           <article key={f.chave} className="ficha">

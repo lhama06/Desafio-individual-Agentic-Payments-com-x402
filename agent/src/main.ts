@@ -38,7 +38,7 @@ function deps(): Promise<RuntimeDeps> {
     );
     const tabela = process.env.TAREFAS_TABLE;
     // Teto sem Opções avançadas: valor fixo do backend, nunca escolhido pelo modelo (enunciado).
-    const tetoPadraoUsdc = process.env.TETO_PADRAO_USDC ?? '0.10';
+    const tetoPadraoUsdc = process.env.TETO_PADRAO_USDC ?? '0.30';
     if (!/^0(\.\d{1,6})?$/.test(tetoPadraoUsdc)) throw new Error('TETO_PADRAO_USDC inválido');
     const tetoPadrao = usdcParaAtomico(tetoPadraoUsdc);
     return {

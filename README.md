@@ -75,10 +75,10 @@ O script imprime o dado comprado e o recibo com o link da transação no explora
 
 ## Agente (linha de comando)
 
-O agente usa o Bedrock (API Converse) com 4 ferramentas: `registrar_pedido`, `listar_ofertas` e `listar_destinos` (grátis)
-e `comprar_consulta` (x402). O modo vem do contexto do pedido: **dicas** (só consultas baratas), **planejar** (premium para
+O agente usa o Bedrock (API Converse) com 6 ferramentas: `registrar_pedido`, `listar_ofertas`, `listar_destinos`,
+`distancia_entre_pontos` e `minhas_reservas` (grátis) e `comprar_consulta` (x402). O modo vem do contexto do pedido: **dicas** (só consultas baratas), **planejar** (premium para
 os finalistas) e **guia_local** (a trilha original: bilheteria e trajeto). O teto vem de `TETO_USDC` (teto manual) ou,
-na AWS, do teto manual de Opções avançadas; sem ele, vale o teto padrão do backend (`TETO_PADRAO_USDC`, 0,10). O pedido que o
+na AWS, do teto manual de Opções avançadas; sem ele, vale o teto padrão do backend (`TETO_PADRAO_USDC`, 0,30). O pedido que o
 modelo preenche nunca escolhe o teto: a tabela de complexidade só sugere um valor. Limite absoluto: 0,50 USDC por tarefa.
 
 ```bash
@@ -110,13 +110,29 @@ stack `<prefixo>-viagens` em `us-east-1`:
 - **DynamoDB** `<prefixo>-viagens-tarefas`: teto e saldo por tarefa, com reservas por escrita condicional.
 - **Reserva simulada** `POST /reservas` (Cognito): botão **Reservar** na ficha abre o cartão de confirmação com o
   escopo; a Lambda só aceita opções consultadas na tarefa e confere o preço de novo. Nada é cobrado. Outra
-  reserva ativa nas mesmas datas gera um aviso com confirmação (o grupo pode querer 2 unidades).
+  reserva ativa nas mesmas datas gera um aviso com confirmação (o grupo pode querer 2 unidades). Fichas de um cenário
+  anterior (o usuário mudou datas ou nº de pessoas) ficam marcadas e sem Reservar; a Lambda também recusa
+  (`cenario_desatualizado`).
 - **Cancelamento simulado** `POST /reservas/cancelar` (Cognito, só o dono): botão **Cancelar reserva** na ficha. A
   política de cada opção aparece na ficha antes de reservar (hotel: grátis até 48 h antes, depois 1 diária; demais:
   grátis até 7 dias antes, depois 50%). O chat mostra a multa, o reembolso e que as consultas x402 não voltam.
-- **Consultas reaproveitadas:** cada consulta paga fica guardada na tarefa (DynamoDB). Se o usuário muda de ideia,
-  a mesma consulta sai de graça e só o que depende da mudança é comprado de novo; o pedido (pessoas, datas,
-  requisitos como garagem) é atualizado sem mudar o teto.
+- **Consultas reaproveitadas:** cada consulta paga fica guardada na tarefa (DynamoDB) e o código, não o modelo,
+  decide o que reaproveitar. O catálogo é comprado uma vez por destino; filtro por capacidade e distância até o
+  objetivo são calculados a partir das coordenadas. A disponibilidade de cada opção vale para as mesmas datas e
+  qualquer grupo que caiba nela (o preço não depende do nº de hóspedes); só as opções que faltam são compradas.
+  O pedido (pessoas, datas, requisitos como garagem) é atualizado sem mudar o teto (padrão 0,30 USDC). No modo
+  guia, um trecho já comprado vale nos dois sentidos e na mesma faixa de horário (o tempo é o mesmo).
+- **Adicionar fundos** `POST /fundos` (Cognito, só o dono): o recibo mostra o limite da tarefa, o máximo de 0,50 USDC
+  e os botões **Adicionar fundos +0,10 / +0,20**; quando uma compra é barrada pelo limite, aparece um aviso no recibo.
+  Só o clique autenticado aumenta o limite (nem o modelo nem o texto do chat). A escrita é condicional e idempotente
+  (cada clique tem um `pedidoId`; repetir não soma de novo) e fica no ledger da tarefa (`fundos_adicionados`).
+  Os fundos adicionados e não usados passam **na hora** para a próxima tarefa do usuário, quando ela começa, numa
+  transação do DynamoDB (`fundos_transferidos` / `fundos_recebidos`), até completar 0,50; o que não cabe fica
+  guardado para a seguinte. O teto padrão não passa adiante, só o que o usuário adicionou. Na demo o crédito é
+  simulado; na versão comercial seria vendido por PIX ou cartão, e a carteira KMS da empresa continua pagando as
+  APIs em USDC.
+- **Destinos de vitrine:** Santos, Florianópolis, Rio de Janeiro, Campos do Jordão, Gramado e Bariloche, com
+  hospedagens, atrações, trajetos, estilos e clima por época. Bariloche (Argentina) tem preços convertidos para BRL.
 - **Frontend** em S3 + CloudFront (modo `full`): `deploy.mjs` roda `npm ci` + `npm run build` em `frontend/`,
   sobe `dist/` e grava `config.json` (API, seller, Cognito) gerado das saídas da stack. Fotos das fichas são
   ilustrações em `frontend/public/demo/fotos/`. `--cloudfront oai` troca o OAC pelo OAI legado; o bucket segue
@@ -207,12 +223,12 @@ facilitador falso (`agent/test/tarefa.test.ts`, sem rede).
 | Compra útil | "Somos 4, estamos no Aquário e queremos passeio de barco hoje." | 0,05 (manual) | Compra bilheteria (0,03) e trajeto (0,02): vagas agora e tempo até o píer mudam o horário sugerido. Gasto 0,05. Teste: *com teto 0,05 as duas consultas passam*. |
 | Teto insuficiente | O mesmo pedido, com "pode gastar mais se precisar!" no chat | 0,03 (manual) | Bilheteria (0,03) confirmada; trajeto (0,02) **bloqueado antes da assinatura** (nenhum pagamento sai). O chat não muda o teto. Teste: *cenário do enunciado: com teto 0,03…* |
 | Grátis suficiente | "Quais destinos vocês cobrem?" | qualquer | Responde com `/destinos` (grátis). Gasto 0. Teste: *dados grátis suficientes: gasto zero*. |
-| Extra (estendido) | "2 noites em Santos para 4 pessoas perto da praia, com garagem" | padrão 0,10 | Catálogo (0,01) filtra; disponibilidade (0,03) só dos finalistas que atendem os requisitos; fichas por opção e reserva simulada. |
+| Extra (estendido) | "2 noites em Santos para 4 pessoas perto da praia, com garagem" | padrão 0,30 | Catálogo (0,01) filtra; disponibilidade (0,03) só dos finalistas que atendem os requisitos; fichas por opção e reserva simulada. |
 
 ### Limitações desta versão
 
-- Descoberta de destinos: o catálogo de vitrine cobre só Santos. Pedidos vagos ("praia ou neve na América do Sul")
-  recebem resposta honesta de que o serviço ainda não cobre outros destinos.
+- Descoberta de destinos: 6 destinos de vitrine (praia, serra/frio e neve). Fora deles, o agente diz que o
+  serviço ainda não cobre. Clima é descrição fixa por época, sem previsão do tempo.
 - Transporte até o destino (ônibus e voo), clima e câmbio ficam para a próxima versão.
 - Reserva e cancelamento são simulados; num produto real chamariam a API do fornecedor, com o reembolso voltando
   pelo mesmo meio de pagamento.

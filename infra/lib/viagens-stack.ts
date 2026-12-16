@@ -213,7 +213,8 @@ export class ViagensStack extends Stack {
     );
     roleAgente.addToPolicy(
       new iam.PolicyStatement({
-        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+        // Query: só as tarefas do próprio usuário (userId), para passar fundos não usados à tarefa nova.
+        actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'dynamodb:Query'],
         resources: [tarefas.tableArn],
       }),
     );
@@ -251,7 +252,7 @@ export class ViagensStack extends Stack {
       lifecycleConfiguration: { idleRuntimeSessionTimeout: 60, maxLifetime: 900 },
       environmentVariables: {
         MODEL_ID: `us.${MODELO}`,
-        TETO_PADRAO_USDC: '0.10',
+        TETO_PADRAO_USDC: '0.30',
         KMS_KEY_ID: carteira.keyId,
         SELLER_URL: sellerUrl,
         SELLER_PAY_TO: payTo,
@@ -379,13 +380,17 @@ export class ViagensStack extends Stack {
       'Integration.Uri',
       `arn:${this.partition}:apigateway:${this.region}:lambda:path/2021-11-15/functions/${chat.functionArn}/response-streaming-invocations`,
     );
-    // POST /reservas e POST /reservas/cancelar: mesma Lambda, só com token Cognito (dono = sub).
+    // POST /reservas, /reservas/cancelar e /fundos: mesma Lambda, só com token Cognito (dono = sub).
     const integracaoReservas = new apigateway.LambdaIntegration(reservas, {
       proxy: true,
       allowTestInvoke: false,
     });
     const recursoReservas = api.root.addResource('reservas');
-    for (const recurso of [recursoReservas, recursoReservas.addResource('cancelar')]) {
+    for (const recurso of [
+      recursoReservas,
+      recursoReservas.addResource('cancelar'),
+      api.root.addResource('fundos'),
+    ]) {
       recurso.addMethod('POST', integracaoReservas, {
         authorizationType: apigateway.AuthorizationType.COGNITO,
         authorizer: autorizador,

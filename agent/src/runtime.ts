@@ -12,7 +12,7 @@ import http from 'node:http';
 import type { Message } from '@aws-sdk/client-bedrock-runtime';
 import { z } from 'zod';
 import { executarTarefa, type TarefaDeps } from './agente/tarefa.js';
-import { atomicoParaUsdc, usdcParaAtomico } from './pagamento/orcamento.js';
+import { atomicoParaUsdc, LIMITE_ABSOLUTO, usdcParaAtomico } from './pagamento/orcamento.js';
 
 const MAX_BODY = 350_000;
 
@@ -33,7 +33,20 @@ export type Evento =
       type: 'resposta';
       text: string;
       modo?: string;
-      teto?: { usdc: string; origem: string; itens: { item: string; usdc: string }[] };
+      /** Datas e grupo do pedido atual: a interface desativa Reservar em fichas de outro cenário. */
+      cenario?: { checkin?: string; checkout?: string; pessoas?: number };
+      teto?: {
+        usdc: string;
+        origem: string;
+        itens: { item: string; usdc: string }[];
+        /** Parte do teto paga pelo usuário (botão Adicionar fundos ou sobra de tarefa anterior). */
+        fundosUsdc?: string;
+        /** Quanto dessa parte veio de tarefas anteriores. */
+        recebidosUsdc?: string;
+        disponivelUsdc?: string;
+        /** Máximo por tarefa (0,50 USDC), mostrado no recibo ao lado do botão. */
+        limiteMaximoUsdc: string;
+      };
     }
   | {
       type: 'recibo';
@@ -71,13 +84,32 @@ export async function processarInvocacao(
   emit({
     type: 'resposta',
     text: r.resposta,
-    ...(r.pedido ? { modo: r.pedido.modo } : {}),
+    ...(r.pedido
+      ? {
+          modo: r.pedido.modo,
+          cenario: {
+            ...(r.pedido.checkin ? { checkin: r.pedido.checkin } : {}),
+            ...(r.pedido.checkout ? { checkout: r.pedido.checkout } : {}),
+            ...(r.pedido.pessoas ? { pessoas: r.pedido.pessoas } : {}),
+          },
+        }
+      : {}),
     ...(r.teto
       ? {
           teto: {
             usdc: atomicoParaUsdc(r.teto.teto),
             origem: r.teto.origem,
             itens: r.teto.itens.map((i) => ({ item: i.item, usdc: atomicoParaUsdc(i.valor) })),
+            ...(r.fundos
+              ? {
+                  fundosUsdc: atomicoParaUsdc(r.fundos.extra),
+                  recebidosUsdc: atomicoParaUsdc(r.fundos.recebidos),
+                }
+              : {}),
+            ...(r.disponivel !== undefined
+              ? { disponivelUsdc: atomicoParaUsdc(r.disponivel) }
+              : {}),
+            limiteMaximoUsdc: atomicoParaUsdc(LIMITE_ABSOLUTO),
           },
         }
       : {}),

@@ -25,7 +25,8 @@ export const OFERTAS: readonly Oferta[] = [
     cobertura: 'Destinos de /destinos, até 14 dias a partir de data_inicio.',
     atualizacao: 'Diária (06:00, horário de Brasília).',
     parametros: {
-      destino: 'id do destino (ex.: santos)',
+      destino:
+        'id do destino (santos, florianopolis, rio-de-janeiro, campos-do-jordao, gramado, bariloche)',
       atracao: 'id da atração (ex.: passeio-de-barco)',
       data_inicio: 'AAAA-MM-DD',
       dias: '1 a 14 (padrão 7)',

@@ -100,6 +100,8 @@ const MENSAGENS: Record<string, string> = {
   item_ja_reservado: 'Esta opção já foi reservada nesta tarefa.',
   tarefa_nao_encontrada: 'Tarefa não encontrada. Comece uma nova tarefa.',
   reserva_nao_encontrada: 'Reserva não encontrada nesta tarefa.',
+  cenario_desatualizado:
+    'Esta ficha é de um cenário anterior (datas ou nº de pessoas mudaram). Peça ao agente as opções atualizadas.',
   checkin_ja_passou: 'O check-in já passou: esta reserva não pode mais ser cancelada.',
   cancelamento_concorrente: 'A reserva acabou de ser alterada. Tente de novo.',
 };

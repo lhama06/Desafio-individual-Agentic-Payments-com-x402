@@ -6,6 +6,7 @@ import {
   executarTarefa,
   FERRAMENTAS,
   filtrarPorRequisitos,
+  regraDeAtracao,
   promptDoSistema,
   type TarefaDeps,
 } from '../src/agente/tarefa.js';
@@ -29,9 +30,11 @@ type Passo = { tool: string; input: unknown } | { texto: string };
 /** Modelo roteirizado: devolve um passo por chamada, como o Bedrock faria. */
 function modelo(passos: Passo[]) {
   const vistos: Message[][] = [];
+  const sistemas: string[] = [];
   let i = 0;
   const converse: TarefaDeps['converse'] = (input) => {
     vistos.push([...(input.messages ?? [])]);
+    sistemas.push((input.system ?? []).map((b) => ('text' in b ? b.text : '')).join('\n'));
     const p = passos[i++] ?? { texto: 'fim' };
     const out: ConverseCommandOutput =
       'tool' in p
@@ -58,7 +61,7 @@ function modelo(passos: Passo[]) {
           };
     return Promise.resolve(out);
   };
-  return { converse, vistos };
+  return { converse, vistos, sistemas };
 }
 
 /** Comprador falso que respeita o orçamento real (reserva → confirma) sem rede nem assinatura. */
@@ -295,11 +298,12 @@ describe('executarTarefa', () => {
     expect(r.resposta).toMatch(/limite de passos/);
   });
 
-  it('expõe as 5 ferramentas com esquema', () => {
+  it('expõe as 6 ferramentas com esquema', () => {
     expect(FERRAMENTAS.map((f) => f.toolSpec?.name)).toEqual([
       'registrar_pedido',
       'listar_ofertas',
       'listar_destinos',
+      'distancia_entre_pontos',
       'minhas_reservas',
       'comprar_consulta',
     ]);
@@ -338,6 +342,231 @@ describe('executarTarefa', () => {
     expect(vistos).toContain('"status":"reaproveitado"');
     expect(vistos).toContain('consultas_ja_compradas_nesta_tarefa');
     expect(registro.itens.get('u1#t1')?.disponivel).toBe(10_000n);
+  });
+
+  it('Adicionar fundos: a consulta bloqueada passa depois do clique e a sobra vai para a próxima tarefa', async () => {
+    const registro = criarRegistroEmMemoria();
+    const t1 = { userId: 'u1', tarefaId: 't1' };
+    const primeira = modelo([
+      { tool: 'registrar_pedido', input: guiaLocal },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { tool: 'comprar_consulta', input: trajeto },
+      { texto: 'o trajeto não coube' },
+    ]);
+    const a = deps(primeira.converse, {
+      registro,
+      tarefa: t1,
+      tetoManual: usdcParaAtomico('0.03'),
+    });
+    const r1 = await executarTarefa(user('estou no aquário'), a.d);
+    expect(r1.extrato.map((l) => l.status)).toEqual(['confirmado', 'bloqueado']);
+
+    // Só o clique autenticado (POST /fundos) aumenta o teto; aqui, o equivalente em memória.
+    expect(registro.adicionarFundos(t1, usdcParaAtomico('0.10'))).toBe(true);
+    const segunda = modelo([{ tool: 'comprar_consulta', input: trajeto }, { texto: 'agora sim' }]);
+    const b = deps(segunda.converse, { registro, tarefa: t1 });
+    const r2 = await executarTarefa(user('pode continuar'), b.d);
+    expect(b.assinaturas).toEqual(['/mobilidade/tempo-de-trajeto']);
+    expect(r2.teto?.teto).toBe(130_000n);
+    expect(r2.fundos?.extra).toBe(100_000n);
+    expect(r2.disponivel).toBe(80_000n);
+    // Nunca passa de 0,50 por tarefa.
+    expect(registro.adicionarFundos(t1, usdcParaAtomico('0.20'))).toBe(true);
+    expect(registro.adicionarFundos(t1, usdcParaAtomico('0.20'))).toBe(false);
+
+    // Nova tarefa: os fundos adicionados e não usados (0,28 de saldo, 0,30 adicionados) passam na hora,
+    // até completar 0,50 com o teto padrão de 0,30.
+    const terceira = modelo([{ tool: 'registrar_pedido', input: guiaLocal }, { texto: 'oi' }]);
+    const c = deps(terceira.converse, {
+      registro,
+      tarefa: { userId: 'u1', tarefaId: 't2' },
+      tetoPadrao: usdcParaAtomico('0.30'),
+    });
+    const r3 = await executarTarefa(user('nova'), c.d);
+    expect(r3.teto?.teto).toBe(500_000n);
+    expect(r3.fundos).toEqual({ extra: 200_000n, recebidos: 200_000n });
+    expect(JSON.stringify(terceira.vistos)).toContain(
+      '"fundos_vindos_de_tarefa_anterior_usdc":"0.20"',
+    );
+    // O que não coube (0,08) continua guardado na tarefa anterior para a próxima.
+    expect(registro.itens.get('u1#t1')?.fundos?.extra).toBe(100_000n);
+    expect(registro.itens.get('u1#t1')?.disponivel).toBe(80_000n);
+  });
+
+  it('reteste v9: depois de Adicionar fundos, várias compras seguidas passam enquanto houver saldo', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't1' };
+    const pessoas = (n: number) => ({
+      ...bilheteria,
+      parametros: { ...bilheteria.parametros, pessoas: n },
+    });
+    const a = deps(
+      modelo([
+        { tool: 'registrar_pedido', input: guiaLocal },
+        { tool: 'comprar_consulta', input: pessoas(4) },
+        { tool: 'comprar_consulta', input: pessoas(6) },
+        { texto: 'bloqueou' },
+      ]).converse,
+      { registro, tarefa, tetoManual: usdcParaAtomico('0.05') },
+    );
+    expect((await executarTarefa(user('oi'), a.d)).extrato.map((l) => l.status)).toEqual([
+      'confirmado',
+      'bloqueado',
+    ]);
+    registro.adicionarFundos(tarefa, usdcParaAtomico('0.10'));
+    // A interface manda o teto manual de novo em toda mensagem; ele não muda a tarefa já fixada.
+    const b = deps(
+      modelo([
+        { tool: 'registrar_pedido', input: guiaLocal },
+        { tool: 'comprar_consulta', input: pessoas(6) },
+        { tool: 'comprar_consulta', input: pessoas(8) },
+        { tool: 'comprar_consulta', input: pessoas(10) },
+        { texto: 'ok' },
+      ]).converse,
+      { registro, tarefa, tetoManual: usdcParaAtomico('0.05') },
+    );
+    const r = await executarTarefa(user('pode continuar'), b.d);
+    expect(r.extrato.map((l) => l.status)).toEqual(['confirmado', 'confirmado', 'confirmado']);
+    expect(r.disponivel).toBe(30_000n);
+  });
+
+  it('reteste v10: teto 0 + Adicionar fundos, duas rodadas de compra; o modelo vê o saldo atual a cada mensagem', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't1' };
+    const precos = Object.fromEntries(Object.entries(PRECOS).map(([rota, v]) => [rota, BigInt(v)]));
+    const planejar = {
+      modo: 'planejar',
+      destino: 'santos',
+      pessoas: 2,
+      quer_atracoes: true,
+    };
+    const agenda = (atracao: string) => ({
+      rota: '/agenda/cotacoes',
+      parametros: { destino: 'santos', atracao, data_inicio: '2027-01-15', dias: 3 },
+      motivo: 'preço',
+    });
+    const turno = async (passos: Passo[]) => {
+      const m = modelo(passos);
+      const x = deps(m.converse, { registro, tarefa, precos, tetoManual: 0n });
+      const r = await executarTarefa(user('...'), x.d);
+      return { r, m, assinaturas: x.assinaturas };
+    };
+    // Turno 0: teto manual 0 (compras desativadas).
+    const t0 = await turno([
+      { tool: 'registrar_pedido', input: planejar },
+      { tool: 'comprar_consulta', input: agenda('passeio-de-barco') },
+      { texto: 'desativado' },
+    ]);
+    expect(t0.assinaturas).toEqual([]);
+    expect(JSON.stringify(t0.m.vistos)).not.toContain('consultas que cabem');
+
+    registro.adicionarFundos(tarefa, usdcParaAtomico('0.10'));
+    const t1 = await turno([
+      { tool: 'comprar_consulta', input: agenda('passeio-de-barco') },
+      { tool: 'comprar_consulta', input: bilheteria },
+      { texto: 'rodada 1' },
+    ]);
+    expect(t1.assinaturas).toHaveLength(2);
+    // Turno 2: saldo 0.06; a 2ª rodada também compra.
+    const t2 = await turno([
+      { tool: 'comprar_consulta', input: agenda('bonde-turistico') },
+      {
+        tool: 'comprar_consulta',
+        input: { ...bilheteria, parametros: { ...bilheteria.parametros, pessoas: 2 } },
+      },
+      { texto: 'rodada 2' },
+    ]);
+    expect(t2.assinaturas).toEqual(['/agenda/cotacoes', '/bilheteria/cotacoes']);
+    expect(t2.r.disponivel).toBe(20_000n);
+    // O estado atual vai no prompt de sistema de cada chamada, não só no histórico.
+    const sistema = t2.m.sistemas[0] ?? '';
+    expect(sistema).toContain('saldo: 0.06 USDC');
+    expect(sistema).toContain('/hospedagem/disponibilidade (0.03)');
+  });
+
+  it('opções que não atendem aos requisitos: recusado (não é saldo nem erro técnico)', async () => {
+    const m = modelo([
+      {
+        tool: 'registrar_pedido',
+        input: {
+          modo: 'planejar',
+          destino: 'santos',
+          pessoas: 2,
+          checkin: '2027-01-15',
+          checkout: '2027-01-17',
+          quer_hospedagem: true,
+          requisitos: ['aceita-pets'],
+        },
+      },
+      {
+        tool: 'comprar_consulta',
+        input: {
+          rota: '/hospedagem/disponibilidade',
+          parametros: {
+            destino: 'santos',
+            ids: 'x',
+            checkin: '2027-01-15',
+            checkout: '2027-01-17',
+            hospedes: 2,
+          },
+          motivo: 'finalistas',
+        },
+      },
+      { texto: 'ok' },
+    ]);
+    const { d, assinaturas } = deps(m.converse, { tetoPadrao: usdcParaAtomico('0.30') });
+    await executarTarefa(user('com pet'), d);
+    expect(assinaturas).toEqual([]);
+    const visto = JSON.stringify(m.vistos);
+    expect(visto).toContain('"status":"recusado"');
+    expect(visto).toContain('não é falta de saldo nem erro técnico');
+  });
+
+  it('guia: o trecho já comprado, mesmo no sentido inverso, não é pago de novo', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't1' };
+    const fetchImpl = (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      return Promise.resolve(Response.json({ gratis: url.pathname }));
+    };
+    const dadosTrajeto = {
+      destino: 'santos',
+      origem: { id: 'aquario', nome: 'Aquário' },
+      para: { id: 'cais-escuna', nome: 'Cais' },
+      horario_saida: '14:00',
+      modo: 'a-pe',
+      duracao_min: 12,
+    };
+    const m = modelo([
+      { tool: 'registrar_pedido', input: guiaLocal },
+      { tool: 'comprar_consulta', input: trajeto },
+      {
+        tool: 'comprar_consulta',
+        input: {
+          ...trajeto,
+          parametros: {
+            ...trajeto.parametros,
+            origem: 'cais-escuna',
+            para: 'aquario',
+            horario: '18:00',
+          },
+        },
+      },
+      { texto: 'ok' },
+    ]);
+    const { d, assinaturas } = deps(m.converse, { registro, tarefa, fetchImpl });
+    d.criarComprador = (orcamento, reg) => async (url) => {
+      const r = await compradorFalso(assinaturas)(orcamento, reg)(url);
+      return r.status === 'pago' ? { ...r, dados: dadosTrajeto } : r;
+    };
+    const r = await executarTarefa(user('estou no aquário'), d);
+    expect(assinaturas).toEqual(['/mobilidade/tempo-de-trajeto']);
+    expect(r.compras.at(-1)?.dados).toMatchObject({
+      origem: { id: 'cais-escuna' },
+      para: { id: 'aquario' },
+      horario_saida: '18:00',
+      duracao_min: 12,
+    });
   });
 
   it('hospedagem disponível comprada vira oferta reservável da tarefa', async () => {
@@ -406,10 +635,19 @@ describe('executarTarefa', () => {
   it('o prompt traz a data de hoje em São Paulo e proíbe pedir formato de data', () => {
     const p = promptDoSistema(new Date('2026-12-14T01:30:00Z'));
     expect(p).toContain('Hoje é 2026-12-13 (domingo), 22:30 no horário de São Paulo');
-    expect(p).toContain('começar uma Nova tarefa com outro teto');
+    expect(p).toContain('pelo botão Adicionar fundos do recibo');
+    expect(p).toContain('passam sozinhos para a próxima tarefa');
     expect(p).toContain('Nunca peça ao usuário');
     expect(p).toContain('sem Markdown');
     expect(p).toContain('nunca invente preço');
+    expect(p).toContain('neve de verdade, sugira Bariloche');
+    expect(p).toContain('nunca diga "perto" sem');
+    expect(p).toContain('termino/termina_as');
+    expect(p).toContain('nunca "abaixo"');
+    expect(p).toContain('nunca chame isso de "erro técnico"');
+    expect(p).toContain('saldo 0,08 cobre uma de 0,03');
+    expect(p).toContain('Uma recusa num item não impede os outros');
+    expect(p).toContain('antes de sugerir, pergunte');
     expect(p).toContain('são em USDC, nunca em reais');
     expect(p).toContain('"estacionamento" atende garagem');
   });
@@ -523,8 +761,8 @@ describe('executarTarefa', () => {
     const tarefa = { userId: 'u1', tarefaId: 't2' };
     const catalogo = {
       hospedagens: [
-        { id: 'sem-vaga', comodidades: ['wifi'] },
-        { id: 'com-vaga', comodidades: ['estacionamento'] },
+        { id: 'sem-vaga', capacidade: 4, comodidades: ['wifi'] },
+        { id: 'com-vaga', capacidade: 4, comodidades: ['estacionamento'] },
       ],
     };
     const planejar = {
@@ -595,6 +833,98 @@ describe('executarTarefa', () => {
     expect(JSON.stringify(segunda.vistos)).toContain('"ids_que_atendem_requisitos":["com-vaga"]');
   });
 
+  it('4 → 2 pessoas não paga de novo a disponibilidade; datas novas pagam só o que falta', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 't4' };
+    const disponivel = (id: string, checkin: string, hospedes: number) => ({
+      id,
+      encontrado: true,
+      disponivel: true,
+      datas: { checkin, checkout: '2027-01-20', noites: 3 },
+      hospedes,
+      preco: { total: 1500 },
+      estrutura: { capacidade_max: 5 },
+    });
+    const pagas: string[] = [];
+    const comDados = (d: TarefaDeps) => {
+      const comprador = d.criarComprador;
+      d.criarComprador = (o, r) => {
+        const comprar = comprador(o, r);
+        return async (url) => {
+          pagas.push(url);
+          const res = await comprar(url);
+          const q = new URL(url).searchParams;
+          const ids = (q.get('ids') ?? '').split(',');
+          return res.status === 'pago'
+            ? {
+                ...res,
+                dados: {
+                  destino: 'santos',
+                  hospedagens: ids.map((id) =>
+                    disponivel(id, q.get('checkin') ?? '', Number(q.get('hospedes'))),
+                  ),
+                },
+              }
+            : res;
+        };
+      };
+    };
+    const disp = (ids: string, hospedes: number, checkin = '2027-01-17') => ({
+      tool: 'comprar_consulta',
+      input: {
+        rota: '/hospedagem/disponibilidade',
+        parametros: { destino: 'santos', ids, checkin, checkout: '2027-01-20', hospedes },
+        motivo: 'finalistas',
+      },
+    });
+    const pedido4 = {
+      modo: 'planejar',
+      destino: 'santos',
+      pessoas: 4,
+      checkin: '2027-01-17',
+      checkout: '2027-01-20',
+      quer_hospedagem: true,
+    };
+    const m1 = modelo([
+      { tool: 'registrar_pedido', input: pedido4 },
+      disp('a,b', 4),
+      { texto: 'ok' },
+    ]);
+    const a = deps(m1.converse, { registro, tarefa });
+    comDados(a.d);
+    await executarTarefa(user('4 pessoas'), a.d);
+    expect(pagas).toHaveLength(1);
+
+    const m2 = modelo([
+      { tool: 'registrar_pedido', input: { ...pedido4, pessoas: 2 } },
+      disp('b,a', 2),
+      disp('a,c', 2),
+      disp('a', 2, '2027-01-18'),
+      { texto: 'ok' },
+    ]);
+    const b = deps(m2.converse, { registro, tarefa });
+    comDados(b.d);
+    const r = await executarTarefa(user('agora somos 2'), b.d);
+    // b,a: tudo reaproveitado; a,c: paga só c; outra data: paga de novo.
+    expect(pagas.slice(1)).toHaveLength(2);
+    expect(pagas[1]).toMatch(/ids=c(&|$)/);
+    expect(pagas[2]).toContain('checkin=2027-01-18');
+    const vistos = JSON.stringify(m2.vistos.at(-1));
+    expect(vistos).toContain('"status":"reaproveitado"');
+    expect(vistos).toContain('"ids_reaproveitados_sem_pagar":["a"]');
+    // A ficha reaproveitada vem com o grupo novo e vira oferta reservável para 2 hóspedes.
+    expect(r.compras[0]?.dados).toMatchObject({
+      hospedagens: [
+        { id: 'b', hospedes: 2 },
+        { id: 'a', hospedes: 2 },
+      ],
+    });
+    const ofertas = (
+      registro.itens.get('u1#t4') as { ofertas?: { id: string; hospedes: number }[] }
+    ).ofertas;
+    expect(ofertas).toContainEqual(expect.objectContaining({ id: 'a', hospedes: 2 }));
+  });
+
   it('minhas_reservas lê as reservas da tarefa, inclusive canceladas', async () => {
     const registro = criarRegistroEmMemoria();
     const tarefa = { userId: 'u1', tarefaId: 't3' };
@@ -626,6 +956,138 @@ describe('executarTarefa', () => {
     expect(visto).toContain('Cancelar reserva');
   });
 
+  it('reteste v11: requisitos esgotados não cobram de novo, não viram "saldo" e não impedem o barco', async () => {
+    const registro = criarRegistroEmMemoria();
+    const tarefa = { userId: 'u1', tarefaId: 'v11' };
+    const pagas: string[] = [];
+    const req = ['estacionamento', 'aceita-pets'];
+    const catalogo = {
+      destino: 'florianopolis',
+      hospedagens: ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+        id,
+        comodidades: ['a', 'b', 'c'].includes(id) ? req : ['wifi'],
+        capacidade: 4,
+      })),
+    };
+    const { d } = deps(
+      modelo([
+        {
+          tool: 'registrar_pedido',
+          input: {
+            modo: 'planejar',
+            destino: 'florianopolis',
+            pessoas: 2,
+            checkin: '2027-01-03',
+            checkout: '2027-01-10',
+            quer_hospedagem: true,
+            quer_atracoes: true,
+            requisitos: req,
+          },
+        },
+        {
+          tool: 'comprar_consulta',
+          input: {
+            rota: '/hospedagem/catalogo',
+            parametros: { destino: 'florianopolis' },
+            motivo: 'triagem',
+          },
+        },
+        ...['a,b,c', 'd,e'].map((ids) => ({
+          tool: 'comprar_consulta',
+          input: {
+            rota: '/hospedagem/disponibilidade',
+            parametros: {
+              destino: 'florianopolis',
+              ids,
+              checkin: '2027-01-03',
+              checkout: '2027-01-10',
+              hospedes: 2,
+            },
+            motivo: 'outras hospedagens',
+          },
+        })),
+        {
+          tool: 'comprar_consulta',
+          input: {
+            rota: '/agenda/cotacoes',
+            parametros: { destino: 'florianopolis', atracao: 'barco', data_inicio: '2027-01-04' },
+            motivo: 'preço do barco',
+          },
+        },
+        { texto: 'ok' },
+      ]).converse,
+      { registro, tarefa, tetoManual: 0n },
+    );
+    const comprador = d.criarComprador;
+    d.criarComprador = (o, r) => {
+      const comprar = comprador(o, r);
+      return async (url) => {
+        pagas.push(new URL(url).pathname);
+        const res = await comprar(url);
+        if (res.status !== 'pago') return res;
+        const q = new URL(url).searchParams;
+        if (url.includes('/hospedagem/catalogo')) return { ...res, dados: catalogo };
+        if (url.includes('/hospedagem/disponibilidade')) {
+          return {
+            ...res,
+            dados: {
+              hospedagens: (q.get('ids') ?? '').split(',').map((id) => ({
+                id,
+                encontrado: true,
+                disponivel: true,
+                datas: { checkin: q.get('checkin'), checkout: q.get('checkout') },
+                hospedes: 2,
+                preco: { total: 900 },
+                estrutura: { capacidade_max: 4 },
+              })),
+            },
+          };
+        }
+        return res;
+      };
+    };
+    // Teto manual 0 e depois +0,10, como no reteste: a tarefa já existe com o pedido.
+    await registro.fixar(tarefa, { modo: 'planejar', destino: 'florianopolis' } as never, {
+      teto: 0n,
+      itens: [],
+      origem: 'manual',
+    });
+    registro.adicionarFundos(tarefa, usdcParaAtomico('0.10'));
+    const r = await executarTarefa(user('outras hospedagens com garagem e pet, e o barco'), d);
+    // catálogo + 1 disponibilidade (a,b,c) + agenda; o pedido "d,e" não paga nada.
+    expect(pagas).toEqual([
+      '/hospedagem/catalogo',
+      '/hospedagem/disponibilidade',
+      '/agenda/cotacoes',
+    ]);
+    expect(r.disponivel).toBe(50_000n);
+  });
+
+  it('atrações: só se pedidas; no planejamento, bilheteria só para os próximos 2 dias', () => {
+    const agora = new Date('2026-12-15T15:00:00Z');
+    const base = { modo: 'planejar', destino: 'santos', quer_hospedagem: true } as Pedido;
+    const agenda = { destino: 'santos', atracao: 'x', data_inicio: '2027-01-05' };
+    expect(
+      regraDeAtracao('/agenda/cotacoes', agenda, { ...base, quer_atracoes: false }, agora),
+    ).toMatch(/não pediu atrações/);
+    const comAtracoes = { ...base, quer_atracoes: true };
+    expect(regraDeAtracao('/agenda/cotacoes', agenda, comAtracoes, agora)).toBeUndefined();
+    expect(
+      regraDeAtracao('/bilheteria/cotacoes', { data: '2027-01-05' }, comAtracoes, agora),
+    ).toMatch(/agenda\/cotacoes/);
+    expect(
+      regraDeAtracao('/bilheteria/cotacoes', { data: '2026-12-17' }, comAtracoes, agora),
+    ).toBeUndefined();
+    expect(
+      regraDeAtracao(
+        '/bilheteria/cotacoes',
+        { data: '2027-01-05' },
+        { ...base, modo: 'guia_local', quer_atracoes: false },
+        agora,
+      ),
+    ).toBeUndefined();
+  });
+
   it('sem catálogo ou sem id que atenda, a disponibilidade é bloqueada antes de pagar', () => {
     expect(filtrarPorRequisitos('a', ['estacionamento'], [])).toHaveProperty('erro');
     const compras = [
@@ -633,6 +1095,7 @@ describe('executarTarefa', () => {
     ];
     expect(filtrarPorRequisitos('a', ['estacionamento'], compras)).toEqual({
       erro: 'nenhum dos ids atende a estacionamento; os que atendem: nenhum',
+      validos: [],
     });
   });
 });
