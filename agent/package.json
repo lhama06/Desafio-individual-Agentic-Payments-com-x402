@@ -1,0 +1,50 @@
+{
+  "name": "agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "tarefa": "tsx scripts/tarefa.ts",
+    "kms:endereco": "tsx scripts/kms-endereco.ts",
+    "primeira-compra": "tsx scripts/primeira-compra.ts",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test",
+    "diagnostico": "tsx scripts/diagnostico.ts",
+    "custo-gas": "tsx scripts/custo-gas.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-agentcore": "3.1189.0",
+    "@aws-sdk/client-bedrock-runtime": "3.1189.0",
+    "@aws-sdk/client-dynamodb": "3.1189.0",
+    "@aws-sdk/client-kms": "3.1189.0",
+    "@aws-sdk/lib-dynamodb": "3.1189.0",
+    "@x402/core": "2.34.0",
+    "@x402/evm": "2.34.0",
+    "@x402/fetch": "2.34.0",
+    "viem": "2.58.13",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@noble/curves": "2.5.0",
+    "@types/node": "24.19.4",
+    "@vitest/coverage-v8": "5.1.2",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "globals": "17.15.0",
+    "prettier": "3.10.1",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  }
+}

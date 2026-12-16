@@ -1,0 +1,8 @@
+{
+  "app": "npx tsx bin/app.ts",
+  "context": {
+    "@aws-cdk/core:checkSecretUsage": true
+  },
+  "notices": false,
+  "cli-telemetry": false
+}
