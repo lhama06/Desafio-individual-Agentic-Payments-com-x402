@@ -69,6 +69,15 @@ Uma tarefa típica de planejamento compra 1 catálogo + 1 disponibilidade (0,04 
 
 **Ponto de equilíbrio:** custo fixo de US$ 7 ÷ margem de US$ 0,031 por tarefa ≈ **226 tarefas por mês**.
 
+**Preço de equilíbrio nos dois volumes** (receita = custo): custo variável de US$ 0,009 por tarefa (2 liquidações
+de 0,002 + 0,005 do fornecedor) mais o fixo de US$ 7 dividido pelas tarefas.
+
+| | 1.000 tarefas/mês | 50.000 tarefas/mês |
+|---|---:|---:|
+| Preço de equilíbrio por tarefa | 0,009 + 7/1.000 = **US$ 0,016** | 0,009 + 7/50.000 = **US$ 0,0091** |
+| Equivale, por consulta (2 por tarefa) | US$ 0,008 | US$ 0,0046 |
+| Preço praticado por tarefa | US$ 0,04 (2,5× o equilíbrio) | US$ 0,04 (4,4× o equilíbrio) |
+
 ## 4. Custo do lado do comprador (por viagem planejada)
 
 | Item | Valor |

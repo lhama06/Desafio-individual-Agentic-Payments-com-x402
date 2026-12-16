@@ -21,6 +21,42 @@ docs/      especificação e pipeline
 .github/   portões do PR (quality, semgrep, secrets, zizmor, dependency-review, CodeQL)
 ```
 
+## Entrega: onde está cada item do enunciado
+
+| Item | Onde |
+| --- | --- |
+| Ambiente e AWS (clone limpo, PR com workflow, deploy manual, uso sem serviços locais) | [Do zero](#do-zero-clone-limpo) · [Deploy na AWS](#deploy-na-aws-manual) · [`docs/pipeline.md`](docs/pipeline.md) |
+| x402: 402 das 3 rotas e compra confirmada com o dado entregue | [402 das três rotas](#x402-402-das-três-rotas-da-trilha-aws-16122026) · [Primeira compra](#primeira-compra-x402-real-12122026) |
+| Teste de acesso (401 sem token, sem criar tarefa; com token funciona) | [Acesso sem token](#acesso-sem-token-401-api-na-aws-14122026-1625-utc) |
+| Carteira e orçamento (KMS, permissões, compra autorizada e bloqueada, teto fora do chat) | [Carteira KMS](#carteira-kms-e-primeira-compra) · [Permissões](#permissões-de-assinatura) · [Compra bloqueada](#compra-bloqueada) · [`docs/seguranca-kms.md`](docs/seguranca-kms.md) |
+| Viabilidade econômica | [`docs/viabilidade.md`](docs/viabilidade.md) (fontes, hipóteses, custo por consulta, resultado mensal, preço de equilíbrio em 1.000 e 50.000 tarefas) |
+| Os 3 cenários | [Cenários obrigatórios](#cenários-obrigatórios) |
+
+## Do zero (clone limpo)
+
+Pré-requisitos: Node.js 22 e npm; para a AWS, AWS CLI v2 com login SSO. Nada de chave privada ou `.env` no repositório.
+
+```bash
+git clone https://github.com/lhama06/Desafio-individual-Agentic-Payments-com-x402.git
+cd Desafio-individual-Agentic-Payments-com-x402
+for p in seller agent frontend infra; do (cd $p && npm ci && npm run check); done   # o mesmo que a CI
+```
+
+`npm run check` roda formatação, lint, tipos e testes com cobertura, sem rede (facilitador falso). No PowerShell:
+`foreach ($p in 'seller','agent','frontend','infra') { Push-Location $p; npm ci; npm run check; Pop-Location }`.
+
+**PR com workflow:** todo PR roda os portões de [`.github/workflows/pr.yml`](.github/workflows/pr.yml) (`quality`,
+`quality-agent`, `quality-frontend`, `quality-infra`, `semgrep`, `secrets`, `workflows`, `dependency-review`) e
+[`codeql.yml`](.github/workflows/codeql.yml); o mapa está em [`docs/pipeline.md`](docs/pipeline.md). O código entrou
+por PRs (#1 e #2). Nos últimos dias os jobs não chegaram a iniciar porque a conta do GitHub ficou bloqueada por
+cobrança ("account is locked due to a billing issue"); os mesmos comandos passam localmente (`npm run check`).
+A CI nunca faz deploy.
+
+**Sem serviços locais:** depois do deploy, seller, agente (AgentCore), API, Cognito e DynamoDB rodam na AWS; nenhum
+processo local é necessário para comprar. A API responde direto (`curl`, abaixo), e a interface é um site estático
+que só chama a API. Como a conta da demo bloqueia o CloudFront (ver Deploy), a interface é servida localmente
+(`cd frontend && npm run dev`, em `http://127.0.0.1:4173`), lendo `public/config.json` gerado pelo deploy.
+
 ## Seller
 
 As 3 primeiras são a trilha Viagens do enunciado; as 2 de hospedagem são a extensão do escopo (mesmo padrão barato × premium).
@@ -177,10 +213,47 @@ pasta `agent` e envie USDC de teste pelo faucet da Circle. A CI nunca faz deploy
 | Transação | [`0x978c50e7…5ec71701`](https://sepolia.basescan.org/tx/0x978c50e792b35ebfc5d4b0feda93f10af09ca3feddcc1212974f2b505ec71701) |
 | Recibo | `#1 confirmado 0.01 USDC` · gasto 0,01 · disponível 0,04 de um teto de 0,05 |
 
+Dado entregue pela compra (resumo; os dados são simulados e determinísticos, então a mesma consulta devolve o mesmo
+conteúdo):
+
+```json
+{
+  "destino": "santos",
+  "atracao": { "id": "passeio-de-barco", "nome": "Passeio de escuna pela baía", "duracao_min": 90 },
+  "moeda": "BRL",
+  "dias": [
+    { "data": "2026-12-13", "preco_referencia_pessoa": 93.65, "sessoes": ["10:00", "11:30", "14:30", "16:00"] },
+    { "data": "2026-12-14", "preco_referencia_pessoa": 72.99, "sessoes": ["10:00", "11:30", "14:30", "16:00"] },
+    { "data": "2026-12-15", "preco_referencia_pessoa": 80.09, "sessoes": ["10:00", "11:30", "14:30", "16:00"] }
+  ],
+  "fonte": { "tipo": "simulada", "nome": "Fornecedor simulado (demo)" }
+}
+```
+
+No site, cada compra aparece no recibo com o link da transação na BaseScan, e o dado vira as fichas do chat.
+
 Antes dela, o facilitador público `x402.org` e o PayAI aprovaram a verificação mas falharam ao enviar a transação
 (`gas required exceeds allowance`, [x402-foundation/x402#4589](https://github.com/x402-foundation/x402/issues/4589); e
 `stale_pending_nonce`). O diagnóstico só de leitura (`npm run diagnostico` em `agent/`) confirmou assinatura, domínio
 EIP-712 do USDC (`USDC`/`2`) e saldo corretos, e a solução foi o seller liquidar com a própria carteira de gas.
+
+### x402: 402 das três rotas da trilha (AWS, 16/12/2026)
+
+Sem pagamento, o seller na AWS responde `402` com a exigência no cabeçalho `PAYMENT-REQUIRED` (x402 v2). Decodificado:
+
+| Rota | HTTP | Esquema | Rede | Valor (atômico) | Ativo (USDC) | Recebedor |
+| --- | --- | --- | --- | ---: | --- | --- |
+| `GET /agenda/cotacoes` | 402 | exact | `eip155:84532` | 10000 (0,01) | `0x036C…dCF7e` | `0x6408…c764` |
+| `GET /bilheteria/cotacoes` | 402 | exact | `eip155:84532` | 30000 (0,03) | `0x036C…dCF7e` | `0x6408…c764` |
+| `GET /mobilidade/tempo-de-trajeto` | 402 | exact | `eip155:84532` | 20000 (0,02) | `0x036C…dCF7e` | `0x6408…c764` |
+
+```bash
+S=https://nvyvd94pw6.execute-api.us-east-1.amazonaws.com/v1
+curl -i "$S/agenda/cotacoes?destino=santos&atracao=passeio-de-barco&data_inicio=2027-01-15&dias=3"
+curl -i "$S/bilheteria/cotacoes?destino=santos&atracao=passeio-de-barco&data=2027-01-15&pessoas=4"
+curl -i "$S/mobilidade/tempo-de-trajeto?destino=santos&origem=aquario&para=cais-escuna&horario=14:00&modo=a-pe"
+# HTTP/2 402 · {"error":"Payment required"} · payment-required: <base64 da tabela acima>
+```
 
 ### Acesso sem token: 401 (API na AWS, 14/12/2026 16:25 UTC)
 
@@ -204,8 +277,10 @@ HTTP/2 401
 {"message":"Unauthorized"}
 ```
 
-Com token (login no site com um usuário convidado), o mesmo `POST /chat` responde `200` em NDJSON e o recibo
-aparece no fim. O seller x402 é público de propósito (o pagamento é a autorização) e responde `402` sem pagamento:
+Com token (login no site com um usuário convidado pelo administrador, já que o Cognito não aceita auto-cadastro), o
+mesmo `POST /chat` responde `200` em NDJSON: a tarefa é criada no DynamoDB com o teto, e o chat mostra a resposta, as
+fichas e o recibo. `POST /reservas`, `/reservas/cancelar` e `/fundos` seguem a mesma regra (401 sem token; o dono
+da tarefa vem do `sub` do token, nunca do corpo). O seller x402 é público de propósito (o pagamento é a autorização) e responde `402` sem pagamento:
 
 ```text
 $ curl -i "https://nvyvd94pw6.execute-api.us-east-1.amazonaws.com/v1/hospedagem/catalogo?destino=santos&..."
@@ -232,6 +307,19 @@ facilitador falso (`agent/test/tarefa.test.ts`, sem rede).
 - Transporte até o destino (ônibus e voo), clima e câmbio ficam para a próxima versão.
 - Reserva e cancelamento são simulados; num produto real chamariam a API do fornecedor, com o reembolso voltando
   pelo mesmo meio de pagamento.
+
+### Permissões de assinatura
+
+- A carteira do agente é uma chave KMS `ECC_SECG_P256K1`/`SIGN_VERIFY`; a chave privada nunca sai da KMS e não
+  aparece em código, `.env`, logs, prompts ou testes.
+- Na stack, só a role do AgentCore Runtime recebe permissão para a chave do buyer, e só `kms:GetPublicKey` e
+  `kms:Sign` naquela chave (sem `*`); a key policy padrão ainda deixa administradores da conta usá-la (ver abaixo). A chave de gas do facilitador só é usada pela Lambda do seller, com as mesmas duas ações.
+- O modelo nunca vê chave nem assina: ele pede uma consulta, e o código valida rede, ativo, recebedor, preço anunciado
+  e saldo **antes** de pedir a assinatura à KMS. Detalhes e o ponto de atenção da key policy padrão em
+  [`docs/seguranca-kms.md`](docs/seguranca-kms.md).
+- **Teto fora do chat:** o teto vem do backend (`TETO_PADRAO_USDC`, 0,30) ou de Opções avançadas, um campo fora do
+  chat, fixado na primeira mensagem. Só o botão autenticado Adicionar fundos aumenta o limite (até 0,50). Texto do chat
+  ("pode gastar mais") não muda nada.
 
 ### Compra bloqueada
 
